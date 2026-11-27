@@ -1,0 +1,512 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPropertyConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.subTitle is string && data.subTitle.size() <= 80 &&
+             data.address is string && data.address.size() <= 120 &&
+             data.cycleMonth is string && data.cycleMonth.size() >= 1 && data.cycleMonth.size() <= 30 &&
+             data.monthlyBudget is int && data.monthlyBudget >= 0 && data.monthlyBudget <= 100000000 &&
+             data.rentTarget is int && data.rentTarget >= 0 && data.rentTarget <= 100000000 &&
+             data.autoDispatchEnabled is bool &&
+             data.slabAlertEnabled is bool &&
+             data.unitAlertThreshold is int && data.unitAlertThreshold >= 1 && data.unitAlertThreshold <= 10000 &&
+             data.whatsappApiActive is bool &&
+             data.smsGatewayActive is bool &&
+             data.tsspdclSyncActive is bool &&
+             data.lastSyncLabel is string && data.lastSyncLabel.size() <= 60 &&
+             (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80)) &&
+             (!('commonCurrentBillTotal' in data) || (data.commonCurrentBillTotal is int && data.commonCurrentBillTotal >= 0 && data.commonCurrentBillTotal <= 10000000)) &&
+             (!('commonCurrentBillSplitEqual' in data) || data.commonCurrentBillSplitEqual is bool) &&
+             (!('commonCurrentBillTargetScope' in data) || (data.commonCurrentBillTargetScope is string && data.commonCurrentBillTargetScope in ['ALL', 'RESIDENTIAL', 'COMMERCIAL'])) &&
+             (!('electricityState' in data) || (data.electricityState is string && data.electricityState.size() <= 60)) &&
+             (!('electricityBoardId' in data) || (data.electricityBoardId is string && data.electricityBoardId.size() <= 40)) &&
+             (!('commonMeterConsumerNo' in data) || (data.commonMeterConsumerNo is string && data.commonMeterConsumerNo.size() <= 40)) &&
+             (!('autoDispatchDay' in data) || (data.autoDispatchDay is int && data.autoDispatchDay >= 1 && data.autoDispatchDay <= 31)) &&
+             (!('autoDispatchMonth' in data) || (data.autoDispatchMonth is string && data.autoDispatchMonth.size() <= 30));
+    }
+
+    function isValidFlatUnit(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 20 &&
+             data.unitSubtitle is string && data.unitSubtitle.size() <= 100 &&
+             data.tenantName is string && data.tenantName.size() <= 80 &&
+             data.tenantPhone is string && data.tenantPhone.size() <= 30 &&
+             data.status is string && data.status in ['ADVANCE', 'PENDING', 'VACANT', 'PAID'] &&
+             data.monthlyRent is int && data.monthlyRent >= 0 && data.monthlyRent <= 10000000 &&
+             data.advanceAmount is int && data.advanceAmount >= 0 && data.advanceAmount <= 10000000 &&
+             data.pendingAmount is int && data.pendingAmount >= 0 && data.pendingAmount <= 10000000 &&
+             data.depositHeld is int && data.depositHeld >= 0 && data.depositHeld <= 50000000 &&
+             data.dueLabel is string && data.dueLabel.size() <= 80 &&
+             data.nextDueLabel is string && data.nextDueLabel.size() <= 60 &&
+             data.uscNumber is string && data.uscNumber.size() <= 30 &&
+             data.eroName is string && data.eroName.size() <= 80 &&
+             data.prevMeterReading is int && data.prevMeterReading >= 0 && data.prevMeterReading <= 10000000 &&
+             data.currMeterReading is int && data.currMeterReading >= 0 && data.currMeterReading <= 10000000 &&
+             data.unitsConsumed is int && data.unitsConsumed >= 0 && data.unitsConsumed <= 100000 &&
+             data.electricityBillAmount is int && data.electricityBillAmount >= 0 && data.electricityBillAmount <= 10000000 &&
+             (!('commonElectricityAmount' in data) || (data.commonElectricityAmount is int && data.commonElectricityAmount >= 0 && data.commonElectricityAmount <= 1000000)) &&
+             data.waterBillAmount is int && data.waterBillAmount >= 0 && data.waterBillAmount <= 1000000 &&
+             data.billDispatchStatus is string && data.billDispatchStatus in ['PENDING_SEND', 'DELIVERED', 'UNOPENED', 'PAID'] &&
+             data.billStatusDetail is string && data.billStatusDetail.size() <= 120 &&
+             data.idVerified is bool &&
+             data.autoDebit is bool &&
+             data.avatarKey is string && data.avatarKey.size() <= 40 &&
+             (!('unitCategory' in data) || (data.unitCategory is string && data.unitCategory in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20)) &&
+             (!('aadhaarDocName' in data) || (data.aadhaarDocName is string && data.aadhaarDocName.size() <= 120)) &&
+             (!('rentalAgreementName' in data) || (data.rentalAgreementName is string && data.rentalAgreementName.size() <= 120)) &&
+             (!('tenantUpiId' in data) || (data.tenantUpiId is string && data.tenantUpiId.size() <= 80)) &&
+             (!('paymentSenderName' in data) || (data.paymentSenderName is string && data.paymentSenderName.size() <= 100)) &&
+             (!('whatsappCountryCode' in data) || (data.whatsappCountryCode is string && data.whatsappCountryCode.size() <= 8)) &&
+             (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 20)) &&
+             (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+             (!('whatsappNotificationsEnabled' in data) || data.whatsappNotificationsEnabled is bool) &&
+             (!('whatsappSendBills' in data) || data.whatsappSendBills is bool) &&
+             (!('whatsappSendReminders' in data) || data.whatsappSendReminders is bool) &&
+             (!('whatsappSendReceipts' in data) || data.whatsappSendReceipts is bool);
+    }
+
+    function isValidExpenseEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.vendorName is string && data.vendorName.size() <= 80 &&
+             data.tagLabel is string && data.tagLabel.size() <= 60 &&
+             data.category is string && data.category in ['UTILITIES', 'MAINTENANCE', 'STAFF', 'MISCELLANEOUS'] &&
+             data.amount is int && data.amount > 0 && data.amount <= 50000000 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             data.sortOrderMillis is int && data.sortOrderMillis >= 0 &&
+             data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 60 &&
+             data.statusBadge is string && data.statusBadge.size() <= 60 &&
+             data.attachmentName is string && data.attachmentName.size() <= 120 &&
+             data.receiptVerified is bool &&
+             (!('cycleMonth' in data) || (data.cycleMonth is string && data.cycleMonth.size() <= 30));
+    }
+
+    function isValidCashFlowEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.categoryBadge is string && data.categoryBadge.size() >= 1 && data.categoryBadge.size() <= 40 &&
+             data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 40 &&
+             data.amount is int && data.amount >= -50000000 && data.amount <= 50000000 &&
+             data.inflow is bool &&
+             data.proofLabel is string && data.proofLabel.size() <= 60 &&
+             data.sortOrderMillis is int && data.sortOrderMillis >= 0 &&
+             (!('cycleMonth' in data) || (data.cycleMonth is string && data.cycleMonth.size() <= 30));
+    }
+
+    function isValidPastTenantRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.flatId is string && isValidId(data.flatId) &&
+             data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 20 &&
+             data.tenantName is string && data.tenantName.size() >= 1 && data.tenantName.size() <= 80 &&
+             data.tenantPhone is string && data.tenantPhone.size() <= 30 &&
+             data.monthlyRent is int && data.monthlyRent >= 0 && data.monthlyRent <= 10000000 &&
+             data.depositHeld is int && data.depositHeld >= 0 && data.depositHeld <= 50000000 &&
+             data.pendingDeducted is int && data.pendingDeducted >= 0 && data.pendingDeducted <= 10000000 &&
+             data.netRefund is int && data.netRefund >= 0 && data.netRefund <= 50000000 &&
+             data.vacatedDateLabel is string && data.vacatedDateLabel.size() >= 1 && data.vacatedDateLabel.size() <= 40 &&
+             data.nocIssued is bool &&
+             data.sortOrderMillis is int && data.sortOrderMillis >= 0;
+    }
+
+    function isValidMaintenanceRequest(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.flatId is string && data.flatId.size() <= 128 &&
+             data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.category is string && data.category in ['PLUMBING', 'ELECTRICAL', 'APPLIANCE', 'CARPENTRY', 'GENERAL'] &&
+             data.priority is string && data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] &&
+             data.status is string && data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             data.assignedVendor is string && data.assignedVendor.size() <= 80 &&
+             data.estimatedCost is int && data.estimatedCost >= 0 && data.estimatedCost <= 50000000 &&
+             data.resolutionNotes is string && data.resolutionNotes.size() <= 300 &&
+             data.reportedDateLabel is string && data.reportedDateLabel.size() >= 1 && data.reportedDateLabel.size() <= 40 &&
+             data.resolvedDateLabel is string && data.resolvedDateLabel.size() <= 40 &&
+             data.sortOrderMillis is int && data.sortOrderMillis >= 0;
+    }
+
+    function isValidWhatsAppAutomationConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.automationEnabled is bool &&
+             data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 40 &&
+             data.billGenerationDay is int && data.billGenerationDay >= 1 && data.billGenerationDay <= 28 &&
+             data.billSendDay is int && data.billSendDay >= 1 && data.billSendDay <= 28 &&
+             data.paymentReminderDay is int && data.paymentReminderDay >= 1 && data.paymentReminderDay <= 28 &&
+             data.overdueReminderDay is int && data.overdueReminderDay >= 1 && data.overdueReminderDay <= 28 &&
+             data.testMode is bool &&
+             data.testPhoneNumber is string && data.testPhoneNumber.size() <= 24 &&
+             data.billTemplateName is string && data.billTemplateName.size() >= 1 && data.billTemplateName.size() <= 80 &&
+             data.reminderTemplateName is string && data.reminderTemplateName.size() >= 1 && data.reminderTemplateName.size() <= 80 &&
+             data.overdueTemplateName is string && data.overdueTemplateName.size() >= 1 && data.overdueTemplateName.size() <= 80 &&
+             data.confirmationTemplateName is string && data.confirmationTemplateName.size() >= 1 && data.confirmationTemplateName.size() <= 80 &&
+             data.templateLanguageCode is string && data.templateLanguageCode.size() >= 2 && data.templateLanguageCode.size() <= 16 &&
+             data.functionsBaseUrl is string && data.functionsBaseUrl.size() <= 200;
+    }
+
+    function isValidMonthlyBillRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.propertyId is string && isValidId(data.propertyId) &&
+             data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 80 &&
+             data.flatId is string && isValidId(data.flatId) &&
+             data.flatNumber is string && data.flatNumber.size() >= 1 && data.flatNumber.size() <= 20 &&
+             data.tenantName is string && data.tenantName.size() >= 1 && data.tenantName.size() <= 80 &&
+             data.billingMonth is string && data.billingMonth.size() >= 1 && data.billingMonth.size() <= 30 &&
+             data.monthKey is string && data.monthKey.size() >= 6 && data.monthKey.size() <= 16 &&
+             data.monthlyRent is int && data.monthlyRent >= 0 && data.monthlyRent <= 10000000 &&
+             data.electricityAmount is int && data.electricityAmount >= 0 && data.electricityAmount <= 10000000 &&
+             data.maintenanceAmount is int && data.maintenanceAmount >= 0 && data.maintenanceAmount <= 10000000 &&
+             data.previousBalance is int && data.previousBalance >= 0 && data.previousBalance <= 10000000 &&
+             data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 50000000 &&
+             data.dueDateLabel is string && data.dueDateLabel.size() >= 1 && data.dueDateLabel.size() <= 60 &&
+             data.paid is bool &&
+             data.pdfFileName is string && data.pdfFileName.size() <= 160 &&
+             data.storagePath is string && data.storagePath.size() <= 240 &&
+             data.generatedAtMillis is int && data.generatedAtMillis >= 0;
+    }
+
+    match /users/{userId}/properties/{propertyId} {
+      allow get: if isOwner(userId) && isValidId(propertyId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(propertyId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'subTitle', 'address', 'cycleMonth',
+                         'monthlyBudget', 'rentTarget', 'autoDispatchEnabled', 'slabAlertEnabled',
+                         'unitAlertThreshold', 'whatsappApiActive', 'smsGatewayActive',
+                         'tsspdclSyncActive', 'lastSyncLabel', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'subTitle', 'address', 'cycleMonth',
+                         'monthlyBudget', 'rentTarget', 'autoDispatchEnabled', 'slabAlertEnabled',
+                         'unitAlertThreshold', 'whatsappApiActive', 'smsGatewayActive',
+                         'tsspdclSyncActive', 'lastSyncLabel', 'upiId',
+                         'commonCurrentBillTotal', 'commonCurrentBillSplitEqual',
+                         'commonCurrentBillTargetScope',
+                         'electricityState', 'electricityBoardId', 'commonMeterConsumerNo',
+                         'autoDispatchDay', 'autoDispatchMonth',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPropertyConfig(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(propertyId) &&
+                       isValidPropertyConfig(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'subTitle', 'address', 'cycleMonth', 'monthlyBudget', 'rentTarget',
+                         'autoDispatchEnabled', 'slabAlertEnabled', 'unitAlertThreshold',
+                         'whatsappApiActive', 'smsGatewayActive', 'tsspdclSyncActive',
+                         'lastSyncLabel', 'upiId',
+                         'commonCurrentBillTotal', 'commonCurrentBillSplitEqual',
+                         'commonCurrentBillTargetScope',
+                         'electricityState', 'electricityBoardId', 'commonMeterConsumerNo',
+                         'autoDispatchDay', 'autoDispatchMonth',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(propertyId);
+    }
+
+    match /users/{userId}/flats/{flatId} {
+      allow get: if isOwner(userId) && isValidId(flatId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(flatId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'flatNumber', 'unitSubtitle', 'tenantName',
+                         'tenantPhone', 'status', 'monthlyRent', 'advanceAmount', 'pendingAmount',
+                         'depositHeld', 'dueLabel', 'nextDueLabel', 'uscNumber', 'eroName',
+                         'prevMeterReading', 'currMeterReading', 'unitsConsumed',
+                         'electricityBillAmount', 'waterBillAmount', 'billDispatchStatus',
+                         'billStatusDetail', 'idVerified', 'autoDebit', 'avatarKey',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'flatNumber', 'unitSubtitle', 'tenantName',
+                         'tenantPhone', 'status', 'monthlyRent', 'advanceAmount', 'pendingAmount',
+                         'depositHeld', 'dueLabel', 'nextDueLabel', 'uscNumber', 'eroName',
+                         'prevMeterReading', 'currMeterReading', 'unitsConsumed',
+                         'electricityBillAmount', 'commonElectricityAmount', 'waterBillAmount',
+                         'billDispatchStatus', 'billStatusDetail', 'idVerified', 'autoDebit',
+                         'avatarKey', 'unitCategory', 'aadhaarNumber', 'aadhaarDocName',
+                         'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
+                         'whatsappCountryCode', 'whatsappNumber', 'whatsappOptIn',
+                         'whatsappNotificationsEnabled', 'whatsappSendBills',
+                         'whatsappSendReminders', 'whatsappSendReceipts',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidFlatUnit(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(flatId) &&
+                       isValidFlatUnit(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().propertyId == existing().propertyId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'flatNumber', 'unitSubtitle', 'tenantName', 'tenantPhone', 'status',
+                         'monthlyRent', 'advanceAmount', 'pendingAmount', 'depositHeld',
+                         'dueLabel', 'nextDueLabel', 'uscNumber', 'eroName',
+                         'prevMeterReading', 'currMeterReading', 'unitsConsumed',
+                         'electricityBillAmount', 'commonElectricityAmount', 'waterBillAmount',
+                         'billDispatchStatus', 'billStatusDetail', 'idVerified', 'autoDebit',
+                         'avatarKey', 'unitCategory', 'aadhaarNumber', 'aadhaarDocName',
+                         'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
+                         'whatsappCountryCode', 'whatsappNumber', 'whatsappOptIn',
+                         'whatsappNotificationsEnabled', 'whatsappSendBills',
+                         'whatsappSendReminders', 'whatsappSendReceipts',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(flatId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'title', 'vendorName', 'tagLabel', 'category',
+                         'amount', 'dateLabel', 'sortOrderMillis', 'paymentMode', 'statusBadge',
+                         'attachmentName', 'receiptVerified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'title', 'vendorName', 'tagLabel', 'category',
+                         'amount', 'dateLabel', 'sortOrderMillis', 'paymentMode', 'statusBadge',
+                         'attachmentName', 'receiptVerified', 'cycleMonth', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidExpenseEntry(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       isValidExpenseEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().propertyId == existing().propertyId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'vendorName', 'tagLabel', 'category', 'amount', 'dateLabel',
+                         'sortOrderMillis', 'paymentMode', 'statusBadge', 'attachmentName',
+                         'receiptVerified', 'cycleMonth', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+
+    match /users/{userId}/cashflows/{cashFlowId} {
+      allow get: if isOwner(userId) && isValidId(cashFlowId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(cashFlowId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'title', 'categoryBadge', 'timeLabel',
+                         'amount', 'inflow', 'proofLabel', 'sortOrderMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'title', 'categoryBadge', 'timeLabel',
+                         'amount', 'inflow', 'proofLabel', 'sortOrderMillis', 'cycleMonth', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCashFlowEntry(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(cashFlowId) &&
+                       isValidCashFlowEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().propertyId == existing().propertyId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'categoryBadge', 'timeLabel', 'amount', 'inflow',
+                         'proofLabel', 'sortOrderMillis', 'cycleMonth', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(cashFlowId);
+    }
+
+    match /users/{userId}/pastTenants/{recordId} {
+      allow get: if isOwner(userId) && isValidId(recordId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(recordId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'flatId', 'flatNumber', 'tenantName',
+                         'tenantPhone', 'monthlyRent', 'depositHeld', 'pendingDeducted',
+                         'netRefund', 'vacatedDateLabel', 'nocIssued', 'sortOrderMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'flatId', 'flatNumber', 'tenantName',
+                         'tenantPhone', 'monthlyRent', 'depositHeld', 'pendingDeducted',
+                         'netRefund', 'vacatedDateLabel', 'nocIssued', 'sortOrderMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPastTenantRecord(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(recordId);
+    }
+
+    match /users/{userId}/maintenanceRequests/{requestId} {
+      allow get: if isOwner(userId) && isValidId(requestId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(requestId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'flatId', 'unitLabel', 'title', 'description',
+                         'category', 'priority', 'status', 'assignedVendor', 'estimatedCost',
+                         'resolutionNotes', 'reportedDateLabel', 'resolvedDateLabel',
+                         'sortOrderMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'flatId', 'unitLabel', 'title', 'description',
+                         'category', 'priority', 'status', 'assignedVendor', 'estimatedCost',
+                         'resolutionNotes', 'reportedDateLabel', 'resolvedDateLabel',
+                         'sortOrderMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidMaintenanceRequest(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(requestId) &&
+                       isValidMaintenanceRequest(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().propertyId == existing().propertyId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'flatId', 'unitLabel', 'title', 'description', 'category', 'priority',
+                         'status', 'assignedVendor', 'estimatedCost', 'resolutionNotes',
+                         'resolvedDateLabel', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(requestId);
+    }
+
+    match /users/{userId}/whatsappAutomationConfig/{configId} {
+      allow get: if isOwner(userId) && isValidId(configId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'automationEnabled', 'timezone',
+                         'billGenerationDay', 'billSendDay', 'paymentReminderDay', 'overdueReminderDay',
+                         'testMode', 'testPhoneNumber', 'billTemplateName', 'reminderTemplateName',
+                         'overdueTemplateName', 'confirmationTemplateName', 'templateLanguageCode',
+                         'functionsBaseUrl', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'automationEnabled', 'timezone',
+                         'billGenerationDay', 'billSendDay', 'paymentReminderDay', 'overdueReminderDay',
+                         'testMode', 'testPhoneNumber', 'billTemplateName', 'reminderTemplateName',
+                         'overdueTemplateName', 'confirmationTemplateName', 'templateLanguageCode',
+                         'functionsBaseUrl', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidWhatsAppAutomationConfig(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       isValidWhatsAppAutomationConfig(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'automationEnabled', 'timezone',
+                         'billGenerationDay', 'billSendDay', 'paymentReminderDay', 'overdueReminderDay',
+                         'testMode', 'testPhoneNumber', 'billTemplateName', 'reminderTemplateName',
+                         'overdueTemplateName', 'confirmationTemplateName', 'templateLanguageCode',
+                         'functionsBaseUrl', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(configId);
+    }
+
+    match /users/{userId}/monthlyBills/{billId} {
+      allow get: if isOwner(userId) && isValidId(billId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(billId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'propertyId', 'propertyName', 'flatId', 'flatNumber',
+                         'tenantName', 'billingMonth', 'monthKey', 'monthlyRent',
+                         'electricityAmount', 'maintenanceAmount', 'previousBalance',
+                         'totalAmount', 'dueDateLabel', 'paid', 'pdfFileName',
+                         'storagePath', 'generatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'propertyId', 'propertyName', 'flatId', 'flatNumber',
+                         'tenantName', 'billingMonth', 'monthKey', 'monthlyRent',
+                         'electricityAmount', 'maintenanceAmount', 'previousBalance',
+                         'totalAmount', 'dueDateLabel', 'paid', 'pdfFileName',
+                         'storagePath', 'generatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidMonthlyBillRecord(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(billId) &&
+                       isValidMonthlyBillRecord(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().propertyId == existing().propertyId &&
+                       incoming().flatId == existing().flatId &&
+                       incoming().monthKey == existing().monthKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'paid', 'pdfFileName', 'storagePath', 'dueDateLabel',
+                         'monthlyRent', 'electricityAmount', 'maintenanceAmount',
+                         'previousBalance', 'totalAmount', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(billId);
+    }
+
+    // Message delivery logs are written exclusively by Firebase Cloud Functions (Admin SDK).
+    // The authenticated property owner can read their own logs and delete during full reset.
+    match /users/{userId}/whatsappMessages/{messageId} {
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+      allow create, update: if false;
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    // Server-only webhook lookup index (Admin SDK only; never accessible from client)
+    match /whatsappMessageIndex/{wamid} {
+      allow read, write: if false;
+    }
+  }
+}

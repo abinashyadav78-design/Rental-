@@ -1,0 +1,252 @@
+<!DOCTYPE html><html lang="en"><svg class="inline-defs-container" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"></svg><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport">
+<title>Estate Ledger - Executive Tenancy Intelligence</title>
+<!-- Tailwind CSS v3 with Forms & Container Plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Google Fonts: Plus Jakarta Sans & Cinzel (Luxury Serif Accents) -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&amp;family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet">
+<!-- Tailwind Configuration -->
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+            display: ['Cinzel', 'serif']
+          },
+          colors: {
+            obsidian: '#040907',
+            emerald: {
+              400: '#34d399',
+              500: '#10b981',
+              600: '#059669',
+              900: '#064e3b',
+              950: '#022c22'
+            },
+            amberGold: {
+              300: '#fde68a',
+              400: '#fbbf24',
+              500: '#f59e0b',
+              600: '#d97706'
+            }
+          },
+          animation: {
+            'spin-slow': 'spin 18s linear infinite',
+            'reverse-spin': 'reverseSpin 24s linear infinite',
+            'pulse-glow': 'pulseGlow 3.5s ease-in-out infinite',
+            'shimmer': 'shimmer 2.8s infinite linear',
+            'float': 'float 4s ease-in-out infinite'
+          },
+          keyframes: {
+            reverseSpin: {
+              '0%': { transform: 'rotate(360deg)' },
+              '100%': { transform: 'rotate(0deg)' }
+            },
+            pulseGlow: {
+              '0%, 100%': { opacity: '0.45', transform: 'scale(1)' },
+              '50%': { opacity: '0.85', transform: 'scale(1.08)' }
+            },
+            shimmer: {
+              '0%': { backgroundPosition: '-200% 0' },
+              '100%': { backgroundPosition: '200% 0' }
+            },
+            float: {
+              '0%, 100%': { transform: 'translateY(0px)' },
+              '50%': { transform: 'translateY(-6px)' }
+            }
+          }
+        }
+      }
+    }
+  </script>
+<!-- BEGIN: Custom Glass & Glow Styles -->
+<style data-purpose="custom-fx">
+    /* Glassmorphism & custom glowing box shadows */
+    .glass-pill {
+      background: rgba(4, 20, 14, 0.65);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(52, 211, 153, 0.22);
+    }
+
+    .glass-card {
+      background: linear-gradient(135deg, rgba(8, 28, 20, 0.72) 0%, rgba(3, 13, 9, 0.88) 100%);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(251, 191, 36, 0.25);
+    }
+
+    .gold-gradient-text {
+      background: linear-gradient(135deg, #ffffff 0%, #fef3c7 40%, #fbbf24 75%, #d97706 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .emerald-glow-box {
+      box-shadow: 0 0 50px rgba(16, 185, 129, 0.35), 0 0 20px rgba(251, 191, 36, 0.2), inset 0 0 25px rgba(16, 185, 129, 0.2);
+    }
+
+    .button-shimmer {
+      background: linear-gradient(90deg, #059669 0%, #10b981 35%, #6ee7b7 50%, #10b981 65%, #059669 100%);
+      background-size: 200% 100%;
+    }
+  </style>
+<!-- END: Custom Glass & Glow Styles -->
+</head>
+<body class="bg-black text-gray-100 flex items-center justify-center min-h-screen p-0 sm:p-4 select-none font-sans antialiased overflow-x-hidden">
+<!-- BEGIN: MobileDeviceFrame -->
+<main class="relative w-full max-w-[412px] h-[100dvh] sm:h-[844px] sm:rounded-[48px] overflow-hidden shadow-2xl flex flex-col justify-between border-0 sm:border-[8px] sm:border-neutral-800/80 bg-obsidian" data-purpose="mobile-viewport">
+<!-- BEGIN: BackgroundLayer -->
+<div class="absolute inset-0 z-0 pointer-events-none" data-purpose="scenic-background">
+<!-- High-rise Skyline Image from DataStore -->
+<img alt="Ultra high quality sleek modern luxury real estate architectural cityscape skyline at twilight night" class="w-full h-full object-cover object-center scale-105 filter brightness-[0.88] contrast-110" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDaaWjkFl7agIaJlzPZFPQ5YwCpJedP-QFpUEiIvZyBXPXrt6Ig-cDnGlbxFUWUyClDdI35utrPEllrSeVLDbksB7QOWo80Z-K5eutKV6YeZVMaf2s5mTbiXppg1diMcgRV6K5IDBhdI5szSGcRnXRvgknGVtUIdoEZ_UkL7faWGlFqyeNNOeqMaa7bE4O_VSlW8qd5EMcOO460B06mxZdZevEVFvrwZlZx5bBTGDQ">
+<!-- Obsidian & Deep Emerald Multi-stop Gradient Scrims -->
+<div class="absolute inset-0 bg-gradient-to-b from-[#030906]/90 via-[#040e0a]/65 to-[#020705]/95"></div>
+<!-- Radial Emerald Glow Halo Overlay -->
+<div class="absolute top-[22%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] h-[340px] bg-emerald-500/20 rounded-full blur-[80px] pointer-events-none animate-pulse-glow"></div>
+<!-- Subtle Golden Amber Horizon Flare -->
+<div class="absolute top-[48%] left-1/2 -translate-x-1/2 w-full h-[180px] bg-gradient-to-t from-transparent via-amber-500/10 to-transparent blur-3xl pointer-events-none"></div>
+<!-- Refined Noise / Mesh Texture Simulation -->
+<div class="absolute inset-0 bg-[radial-gradient(rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:20px_20px] opacity-40"></div>
+</div>
+<!-- END: BackgroundLayer -->
+<!-- BEGIN: TopStatusBar -->
+<header class="relative z-20 pt-3 pb-2 px-7 flex items-center justify-between text-xs tracking-wider font-semibold text-white/90" data-purpose="ios-status-bar">
+<!-- Time -->
+<div class="flex items-center gap-1.5 font-medium tracking-tight">
+<span>9:41</span>
+</div>
+<!-- Dynamic Island / Speaker Notch Indicator -->
+<div class="w-24 h-4 bg-black/60 rounded-full backdrop-blur-md border border-white/10 hidden sm:block mx-auto"></div>
+<!-- Status Icons -->
+<div class="flex items-center space-x-2 text-[11px]">
+<!-- Cellular Signal -->
+<svg class="w-3.5 h-3.5 fill-current text-white/90" viewBox="0 0 24 24">
+<path d="M12 3c-4.97 0-9 4.03-9 9 0 2.12.74 4.07 1.97 5.61L4.35 18.25c-.2.2-.2.51 0 .71.1.1.23.15.35.15s.26-.05.35-.15l.64-.64C7.23 19.34 9.49 20 12 20c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 15c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z"></path>
+<circle cx="12" cy="12" r="3"></circle>
+</svg>
+<!-- 5G / LTE Badge -->
+<span class="text-[10px] font-bold tracking-tighter text-emerald-400">5G</span>
+<!-- Battery Icon -->
+<div class="w-5 h-2.5 rounded-[4px] border border-white/80 p-0.5 flex items-center">
+<div class="h-full w-full bg-emerald-400 rounded-[1.5px]"></div>
+</div>
+</div>
+</header>
+<!-- END: TopStatusBar -->
+<!-- BEGIN: BrandShowcaseSection -->
+<section class="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center" data-purpose="brand-identity">
+<!-- Monogram Orbit Ring & Luxury Tower Emblem -->
+<div class="relative w-40 h-40 mb-6 flex items-center justify-center animate-float">
+<!-- Rotating Outer Orbit Ring with Monogram Inscription -->
+<div class="absolute inset-0 rounded-full border border-dashed border-emerald-400/40 animate-spin-slow"></div>
+<div class="absolute -inset-2.5 rounded-full border border-amber-400/20 animate-reverse-spin"></div>
+<!-- Ambient Radial Glow Halo -->
+<div class="absolute inset-2 rounded-full bg-emerald-500/15 blur-lg"></div>
+<!-- Center 3D Glass Emblem Outer Shell -->
+<div class="relative w-28 h-28 rounded-full emerald-glow-box p-1 bg-gradient-to-tr from-amber-500/40 via-emerald-500/60 to-emerald-300/80 flex items-center justify-center backdrop-blur-xl">
+<!-- Inner Disc -->
+<div class="w-full h-full rounded-full bg-gradient-to-b from-[#072418] via-[#04140d] to-[#020a06] border border-emerald-300/30 flex flex-col items-center justify-center relative overflow-hidden shadow-inner">
+<!-- Shimmer Light Sweep on Emblem -->
+<div class="absolute -inset-full bg-gradient-to-r from-transparent via-white/10 to-transparent rotate-45 pointer-events-none"></div>
+<!-- Stylized Luxury High-Rise Architectural Key Emblem (SVG) -->
+<svg class="w-14 h-14 drop-shadow-[0_4px_12px_rgba(251,191,36,0.6)]" fill="none" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+<!-- Central Luxury Skyscraper Tower -->
+<path d="M26 12L32 7L38 12V52H26V12Z" fill="url(#tower_gold_grad)" stroke="#FDE68A" stroke-linejoin="round" stroke-width="1.2"></path>
+<!-- Flanking Left Tower -->
+<path d="M16 22L23 17V52H16V22Z" fill="url(#tower_emerald_grad)" stroke="#34D399" stroke-opacity="0.8" stroke-width="1"></path>
+<!-- Flanking Right Tower -->
+<path d="M41 20L48 25V52H41V20Z" fill="url(#tower_emerald_grad)" stroke="#34D399" stroke-opacity="0.8" stroke-width="1"></path>
+<!-- Architectural Window Grid Lines -->
+<line stroke="#042014" stroke-linecap="round" stroke-width="1.2" x1="29" x2="35" y1="18" y2="18"></line>
+<line stroke="#042014" stroke-linecap="round" stroke-width="1.2" x1="29" x2="35" y1="24" y2="24"></line>
+<line stroke="#042014" stroke-linecap="round" stroke-width="1.2" x1="29" x2="35" y1="30" y2="30"></line>
+<!-- Golden Master Key / Ledger Monogram Notch -->
+<circle cx="32" cy="40" fill="#040F0A" r="3.2" stroke="#FDE68A" stroke-width="1.5"></circle>
+<path d="M32 43.2V48M32 46H34.5" stroke="#FDE68A" stroke-linecap="round" stroke-width="1.4"></path>
+<!-- Gradient Definitions -->
+<defs>
+<linearGradient gradientUnits="userSpaceOnUse" id="tower_gold_grad" x1="26" x2="38" y1="7" y2="52">
+<stop stop-color="#FDF6B2"></stop>
+<stop offset="0.45" stop-color="#F59E0B"></stop>
+<stop offset="1" stop-color="#B45309"></stop>
+</linearGradient>
+<linearGradient gradientUnits="userSpaceOnUse" id="tower_emerald_grad" x1="16" x2="48" y1="17" y2="52">
+<stop stop-color="#34D399"></stop>
+<stop offset="0.7" stop-color="#059669"></stop>
+<stop offset="1" stop-color="#022C22"></stop>
+</linearGradient>
+</defs>
+</svg>
+<!-- Bottom Tiny Sparkle -->
+<span class="absolute bottom-2.5 text-[8px] font-extrabold tracking-[0.2em] text-emerald-300/80">PRO-EDITION</span>
+</div>
+</div>
+<!-- Orbiting Satellite Dot -->
+<div class="absolute -top-1 right-3 w-3 h-3 bg-amber-400 rounded-full shadow-[0_0_12px_#fbbf24] animate-ping opacity-75"></div>
+</div>
+<!-- App Brand Title -->
+<div class="space-y-1 mb-2">
+<div class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30 text-[10px] font-bold tracking-widest text-emerald-400 uppercase mb-2 backdrop-blur-md">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          Bharat Rental Khata • Sovereign Vault
+        </div>
+<h1 class="text-3xl font-extrabold tracking-[0.22em] font-display gold-gradient-text uppercase drop-shadow-lg">
+          Estate Ledger
+        </h1>
+<p class="text-xs uppercase tracking-[0.28em] text-emerald-200/70 font-semibold pt-0.5">
+          Executive Tenancy Intelligence
+        </p>
+</div>
+<!-- Trust Badges Micro-Capsules -->
+<!-- This block displays compliance and security credentials -->
+<div class="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-xs" data-purpose="compliance-badges">
+<span class="glass-pill px-2.5 py-1 rounded-full text-[10px] text-gray-300 font-medium flex items-center gap-1.5 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]"></span>Currnt BilL Auto-Fetch
+        </span>
+<span class="glass-pill px-2.5 py-1 rounded-full text-[10px] text-gray-300 font-medium flex items-center gap-1.5 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]"></span>
+          UIDAI E-Stamping
+        </span>
+<span class="glass-pill px-2.5 py-1 rounded-full text-[10px] text-gray-300 font-medium flex items-center gap-1.5 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-teal-400 shadow-[0_0_6px_#2dd4bf]"></span>
+          256-Bit Encrypted
+        </span>
+</div>
+</section>
+<!-- END: BrandShowcaseSection -->
+<!-- BEGIN: BottomInteractiveActions -->
+<footer class="relative z-20 px-6 pb-7 pt-2 flex flex-col items-center gap-3.5" data-purpose="user-actions-footer">
+<!-- Sync Status Indicator Pill -->
+<div class="flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/40 border border-emerald-500/20 backdrop-blur-md mb-1 text-[11px] text-emerald-300/80">
+<div class="flex space-x-1">
+<div class="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+<div class="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
+<div class="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce"></div>
+</div>
+<span class="tracking-wide">Securing Vault &amp; Syncing Portfolios...</span>
+</div>
+<!-- Flashy Primary CTA: Enter Ledger / Get Started -->
+<button class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 text-white font-semibold text-sm tracking-wide flex items-center justify-center gap-3 shadow-[0_10px_25px_rgba(0,0,0,0.4)] hover:brightness-105 active:scale-[0.98] transition-all duration-200 border border-emerald-400/40 relative overflow-hidden emerald-glow-box" data-purpose="google-signin-button" style="background: linear-gradient(135deg, rgb(5, 150, 105) 0%, rgb(4, 120, 87) 50%, rgb(6, 78, 59) 100%); box-shadow: rgba(16, 185, 129, 0.35) 0px 0px 25px, rgba(0, 0, 0, 0.5) 0px 4px 15px;" type="button"><div class="w-7 h-7 rounded-full bg-white flex items-center justify-center shadow-sm flex-shrink-0"><svg class="w-4 h-4" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"></path><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"></path><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"></path><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"></path></svg></div><span class="font-sans text-white font-semibold tracking-normal text-[15px] drop-shadow-sm">Sign in with Google</span></button>
+<!-- Secondary Dual Action Buttons -->
+
+<!-- Legal Compliance & Provenance Footer -->
+<div class="text-center pt-2">
+<p class="text-[10px] tracking-wide text-neutral-400 flex items-center justify-center gap-1.5">
+<span>Made with pride in India</span>
+<span class="text-amber-500 font-bold">•</span>
+<span class="text-neutral-400">100% Indian Stamp Act Compliant</span>
+</p>
+</div>
+<!-- iOS Home Bar Indicator Line -->
+<div class="w-32 h-1 bg-white/25 rounded-full mt-1.5"></div>
+</footer>
+<!-- END: BottomInteractiveActions -->
+</main>
+<!-- END: MobileDeviceFrame -->
+
+
+</body></html>

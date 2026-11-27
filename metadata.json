@@ -1,0 +1,6 @@
+{
+  "name": "RentLedger",
+  "description": "Property, tenant ledger, expense tracking, and automated rent billing app for apartment owners.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
