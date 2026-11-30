@@ -1,5 +1,36 @@
 {
   "entities": {
+    "UserAccountProfile": {
+      "title": "UserAccountProfile",
+      "description": "Persistent user account profile recording email ID, Day-1 registration timestamp, and login history metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID (immutable)" },
+        "email": { "type": "string", "description": "Lowercase Google account email ID" },
+        "displayName": { "type": "string", "description": "User display name from Google account" },
+        "photoUrl": { "type": "string", "description": "Profile photo URL or empty" },
+        "registeredAtMillis": { "type": "integer", "description": "Immutable Day-1 registration epoch millis" },
+        "lastLoginAtMillis": { "type": "integer", "description": "Latest login epoch millis" },
+        "loginCount": { "type": "integer", "description": "Cumulative login count starting at 1" },
+        "registeredAt": { "type": "string", "format": "date-time", "description": "Immutable Day-1 server timestamp" },
+        "lastLoginAt": { "type": "string", "format": "date-time", "description": "Latest login server timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "photoUrl",
+        "registeredAtMillis",
+        "lastLoginAtMillis",
+        "loginCount",
+        "registeredAt",
+        "lastLoginAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "PropertyConfig": {
       "title": "PropertyConfig",
       "description": "Configuration and automation settings for an apartment property.",
@@ -82,6 +113,10 @@
         "electricityBillAmount": { "type": "integer", "description": "Electricity bill in INR" },
         "commonElectricityAmount": { "type": "integer", "description": "Common-area electricity share added to flat bill in INR" },
         "waterBillAmount": { "type": "integer", "description": "Water charges in INR" },
+        "electricityBillPaid": { "type": "boolean", "description": "Whether the tenant electricity bill has been paid (auto-updated from DISCOM payment SMS or owner toggle)" },
+        "electricityBillDueDate": { "type": "string", "description": "Electricity bill due date parsed from TGSPDCL or state DISCOM message" },
+        "electricityPaymentDetail": { "type": "string", "description": "Latest synced TGSPDCL or state DISCOM bill/payment confirmation detail" },
+        "electricityLastUpdatedMillis": { "type": "integer", "description": "Epoch millis when electricity bill or payment confirmation was last synced" },
         "billDispatchStatus": {
           "type": "string",
           "enum": ["PENDING_SEND", "DELIVERED", "UNOPENED", "PAID"],
@@ -290,6 +325,12 @@
         "confirmationTemplateName": { "type": "string", "description": "Approved Meta WhatsApp template name for payment confirmation" },
         "templateLanguageCode": { "type": "string", "description": "Approved Meta template language code (e.g. en)" },
         "functionsBaseUrl": { "type": "string", "description": "Deployed Firebase Cloud Functions v2 HTTPS base URL" },
+        "templateVariablesOrder": { "type": "array", "items": { "type": "string" }, "description": "Ordered list of active WhatsApp template variable keys mapped to Meta {{1}}..{{n}}" },
+        "templateVariableLabels": { "type": "object", "description": "Admin-editable display labels for each template variable" },
+        "templateVariableDefaults": { "type": "object", "description": "Admin-editable default fallback values for each template variable" },
+        "templateCurrencySymbol": { "type": "string", "description": "Currency symbol or prefix for monetary template values" },
+        "templateGreetingPrefix": { "type": "string", "description": "Greeting prefix before tenant name (e.g. Dear)" },
+        "templateFooterText": { "type": "string", "description": "Closing message footer text" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
       },
@@ -437,6 +478,10 @@
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccountProfile" },
+      "description": "Persistent user account profile linking Google email ID to immutable Day-1 registration metadata and all-time cloud ledger data"
+    },
     "/users/{userId}/properties/{propertyId}": {
       "schema": { "$ref": "#/entities/PropertyConfig" },
       "description": "User-owned apartment property configurations and automation settings"

@@ -22,6 +22,42 @@ export const DEFAULT_FUNCTIONS_BASE_URL = `https://${DEFAULT_REGION}-${DEFAULT_P
 export const DEFAULT_TIMEZONE = "Asia/Kolkata";
 export const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION || "v22.0";
 
+export const DEFAULT_TEMPLATE_VARIABLES_ORDER = Object.freeze([
+  "tenant_name",
+  "billing_month",
+  "property_name",
+  "rent",
+  "electricity",
+  "maintenance",
+  "previous_balance",
+  "total_amount",
+  "due_date",
+]);
+
+export const DEFAULT_TEMPLATE_VARIABLE_LABELS = Object.freeze({
+  tenant_name: "Tenant Name",
+  billing_month: "Billing Month",
+  property_name: "Property",
+  rent: "Monthly Rent",
+  electricity: "Electricity",
+  maintenance: "Maintenance",
+  previous_balance: "Previous Balance",
+  total_amount: "Total Amount",
+  due_date: "Due Date",
+});
+
+export const DEFAULT_TEMPLATE_VARIABLE_DEFAULTS = Object.freeze({
+  tenant_name: "Tenant",
+  billing_month: "Current Month",
+  property_name: "Rental Property",
+  rent: "0",
+  electricity: "0",
+  maintenance: "0",
+  previous_balance: "0",
+  total_amount: "0",
+  due_date: "05th of month",
+});
+
 export const DEFAULT_AUTOMATION_CONFIG = Object.freeze({
   automationEnabled: false, // Disabled until admin configures Meta credentials and approves production
   timezone: DEFAULT_TIMEZONE,
@@ -37,6 +73,12 @@ export const DEFAULT_AUTOMATION_CONFIG = Object.freeze({
   confirmationTemplateName: "rental_payment_confirmation",
   templateLanguageCode: "en",
   functionsBaseUrl: DEFAULT_FUNCTIONS_BASE_URL,
+  templateVariablesOrder: [...DEFAULT_TEMPLATE_VARIABLES_ORDER],
+  templateVariableLabels: { ...DEFAULT_TEMPLATE_VARIABLE_LABELS },
+  templateVariableDefaults: { ...DEFAULT_TEMPLATE_VARIABLE_DEFAULTS },
+  templateCurrencySymbol: "₹",
+  templateGreetingPrefix: "Dear",
+  templateFooterText: "Please find your rental bill PDF attached.\n\nThank you.\nRental Management Team.",
 });
 
 export const MESSAGE_TYPES = Object.freeze({

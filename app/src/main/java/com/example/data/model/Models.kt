@@ -114,6 +114,53 @@ enum class CommonBillTargetScope(val label: String, val unitWordPlural: String) 
 
 @Keep
 @IgnoreExtraProperties
+data class UserAccountProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val registeredAtMillis: Long = 0L,
+    val lastLoginAtMillis: Long = 0L,
+    val loginCount: Long = 1L,
+    @ServerTimestamp val registeredAt: Timestamp? = null,
+    @ServerTimestamp val lastLoginAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val effectiveRegisteredAtMillis: Long
+        get() = when {
+            registeredAtMillis > 0L -> registeredAtMillis
+            registeredAt != null -> registeredAt.toDate().time
+            createdAt != null -> createdAt.toDate().time
+            else -> 0L
+        }
+
+    val effectiveLastLoginAtMillis: Long
+        get() = when {
+            lastLoginAtMillis > 0L -> lastLoginAtMillis
+            lastLoginAt != null -> lastLoginAt.toDate().time
+            updatedAt != null -> updatedAt.toDate().time
+            else -> 0L
+        }
+}
+
+data class AccountVaultSummary(
+    val propertiesCount: Int = 0,
+    val unitsCount: Int = 0,
+    val cashFlowsCount: Int = 0,
+    val expensesCount: Int = 0,
+    val pastTenantsCount: Int = 0,
+    val maintenanceRequestsCount: Int = 0,
+    val monthlyBillsCount: Int = 0
+) {
+    val totalRecordsCount: Int
+        get() = propertiesCount + unitsCount + cashFlowsCount + expensesCount +
+            pastTenantsCount + maintenanceRequestsCount + monthlyBillsCount
+}
+
+@Keep
+@IgnoreExtraProperties
 data class PropertyConfig(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -185,13 +232,17 @@ data class FlatUnit(
     val dueLabel: String = "",
     val nextDueLabel: String = "",
     val uscNumber: String = "",
-    val eroName: String = "All-India BBPS • All India",
+    val eroName: String = "All-India Standard • All India",
     val prevMeterReading: Long = 0L,
     val currMeterReading: Long = 0L,
     val unitsConsumed: Long = 0L,
     val electricityBillAmount: Long = 0L,
     val commonElectricityAmount: Long = 0L,
     val waterBillAmount: Long = 0L,
+    val electricityBillPaid: Boolean = false,
+    val electricityBillDueDate: String = "",
+    val electricityPaymentDetail: String = "",
+    val electricityLastUpdatedMillis: Long = 0L,
     val billDispatchStatus: String = BillDispatchStatus.PENDING_SEND.name,
     val billStatusDetail: String = "",
     val idVerified: Boolean = false,
@@ -216,8 +267,14 @@ data class FlatUnit(
     val flatStatusEnum: FlatStatus get() = FlatStatus.fromRaw(status)
     val unitCategoryEnum: UnitCategory get() = UnitCategory.fromRaw(unitCategory)
     val dispatchStatusEnum: BillDispatchStatus get() = BillDispatchStatus.fromRaw(billDispatchStatus)
-    val totalPayableBill: Long get() = monthlyRent + electricityBillAmount + commonElectricityAmount + waterBillAmount
-    val maintenanceChargeTotal: Long get() = waterBillAmount + commonElectricityAmount
+    val effectiveCommonElectricityForBill: Long
+        get() = if (unitCategoryEnum == UnitCategory.RESIDENTIAL) {
+            commonElectricityAmount.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+    val totalPayableBill: Long get() = monthlyRent + effectiveCommonElectricityForBill + waterBillAmount
+    val maintenanceChargeTotal: Long get() = waterBillAmount + effectiveCommonElectricityForBill
 
     val effectiveWhatsAppNumberRaw: String
         get() = whatsappNumber.trim().ifBlank { tenantPhone.trim() }
@@ -409,6 +466,47 @@ enum class WhatsAppDeliveryStatus(val label: String) {
 const val DEFAULT_WHATSAPP_FUNCTIONS_BASE_URL =
     "https://asia-south1-gen-lang-client-0948872089.cloudfunctions.net"
 
+val DEFAULT_TEMPLATE_VARIABLES_ORDER: List<String> = listOf(
+    "tenant_name",
+    "billing_month",
+    "property_name",
+    "rent",
+    "electricity",
+    "maintenance",
+    "previous_balance",
+    "total_amount",
+    "due_date"
+)
+
+val DEFAULT_TEMPLATE_VARIABLE_LABELS: Map<String, String> = mapOf(
+    "tenant_name" to "Tenant Name",
+    "billing_month" to "Billing Month",
+    "property_name" to "Property",
+    "rent" to "Monthly Rent",
+    "electricity" to "Electricity",
+    "maintenance" to "Maintenance",
+    "previous_balance" to "Previous Balance",
+    "total_amount" to "Total Amount",
+    "due_date" to "Due Date"
+)
+
+val DEFAULT_TEMPLATE_VARIABLE_DEFAULTS: Map<String, String> = mapOf(
+    "tenant_name" to "Tenant",
+    "billing_month" to "Current Month",
+    "property_name" to "Rental Property",
+    "rent" to "0",
+    "electricity" to "0",
+    "maintenance" to "0",
+    "previous_balance" to "0",
+    "total_amount" to "0",
+    "due_date" to "05th of month"
+)
+
+const val DEFAULT_TEMPLATE_CURRENCY_SYMBOL = "₹"
+const val DEFAULT_TEMPLATE_GREETING_PREFIX = "Dear"
+const val DEFAULT_TEMPLATE_FOOTER_TEXT =
+    "Please find your rental bill PDF attached.\n\nThank you.\nRental Management Team."
+
 @Keep
 @IgnoreExtraProperties
 data class WhatsAppAutomationConfig(
@@ -428,6 +526,12 @@ data class WhatsAppAutomationConfig(
     val confirmationTemplateName: String = "rental_payment_confirmation",
     val templateLanguageCode: String = "en",
     val functionsBaseUrl: String = DEFAULT_WHATSAPP_FUNCTIONS_BASE_URL,
+    val templateVariablesOrder: List<String> = DEFAULT_TEMPLATE_VARIABLES_ORDER,
+    val templateVariableLabels: Map<String, String> = DEFAULT_TEMPLATE_VARIABLE_LABELS,
+    val templateVariableDefaults: Map<String, String> = DEFAULT_TEMPLATE_VARIABLE_DEFAULTS,
+    val templateCurrencySymbol: String = DEFAULT_TEMPLATE_CURRENCY_SYMBOL,
+    val templateGreetingPrefix: String = DEFAULT_TEMPLATE_GREETING_PREFIX,
+    val templateFooterText: String = DEFAULT_TEMPLATE_FOOTER_TEXT,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -436,6 +540,32 @@ data class WhatsAppAutomationConfig(
 
     val webhookCallbackUrl: String
         get() = "$effectiveFunctionsBaseUrl/whatsappWebhook"
+
+    val effectiveTemplateVariablesOrder: List<String>
+        get() = templateVariablesOrder
+            .map { it.trim().lowercase(Locale.ENGLISH) }
+            .filter { it in DEFAULT_TEMPLATE_VARIABLE_LABELS.keys }
+            .distinct()
+            .ifEmpty { DEFAULT_TEMPLATE_VARIABLES_ORDER }
+
+    fun effectiveLabelFor(key: String): String =
+        templateVariableLabels[key]?.trim()?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TEMPLATE_VARIABLE_LABELS[key]
+            ?: key
+
+    fun effectiveDefaultFor(key: String): String =
+        templateVariableDefaults[key]?.trim()?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_TEMPLATE_VARIABLE_DEFAULTS[key]
+            ?: ""
+
+    val effectiveCurrencySymbol: String
+        get() = templateCurrencySymbol.trimStart().ifBlank { DEFAULT_TEMPLATE_CURRENCY_SYMBOL }
+
+    val effectiveGreetingPrefix: String
+        get() = templateGreetingPrefix.trim().ifBlank { DEFAULT_TEMPLATE_GREETING_PREFIX }
+
+    val effectiveFooterText: String
+        get() = templateFooterText.trim().ifBlank { DEFAULT_TEMPLATE_FOOTER_TEXT }
 }
 
 @Keep
@@ -600,16 +730,45 @@ object WhatsAppBillingFormatter {
     fun computeBreakdown(
         flat: FlatUnit,
         property: PropertyConfig,
-        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() }
+        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() },
+        billRecord: MonthlyBillRecord? = null
     ): BillBreakdown {
+        val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${billRecord?.flatNumber?.ifBlank { null } ?: flat.flatNumber}".trim()
+        if (billRecord != null) {
+            val resolvedMonth = billRecord.billingMonth.ifBlank { billingMonth }
+            val resolvedMonthKey = billRecord.monthKey.ifBlank { normalizeMonthKey(resolvedMonth) }
+            val rent = billRecord.monthlyRent.coerceAtLeast(0L)
+            val electricity = billRecord.electricityAmount.coerceAtLeast(0L)
+            val maintenance = billRecord.maintenanceAmount.coerceAtLeast(0L)
+            val previousBalance = billRecord.previousBalance.coerceAtLeast(0L)
+            val computedSum = rent + electricity + maintenance + previousBalance
+            val total = if (billRecord.totalAmount > 0L) billRecord.totalAmount else computedSum
+            val basePropName = billRecord.propertyName.ifBlank { property.name }.trim()
+            val propDisplay = if (unitLabel.isNotBlank() && basePropName.contains(unitLabel, ignoreCase = true)) {
+                basePropName
+            } else {
+                "$basePropName ($unitLabel)".trim()
+            }
+            return BillBreakdown(
+                propertyName = propDisplay,
+                billingMonth = resolvedMonth,
+                monthKey = resolvedMonthKey,
+                monthlyRent = rent,
+                electricity = electricity,
+                maintenance = maintenance,
+                previousBalance = previousBalance,
+                totalAmount = total,
+                dueDate = billRecord.dueDateLabel.ifBlank { resolveDueDateLabel(flat, resolvedMonth) }
+            )
+        }
+
         val rent = flat.monthlyRent.coerceAtLeast(0L)
-        val electricity = flat.electricityBillAmount.coerceAtLeast(0L)
-        val maintenance = (flat.waterBillAmount + flat.commonElectricityAmount).coerceAtLeast(0L)
+        val electricity = flat.effectiveCommonElectricityForBill
+        val maintenance = flat.waterBillAmount.coerceAtLeast(0L)
         val currentCharges = rent + electricity + maintenance
         val effectivePending = flat.effectivePendingAmount.coerceAtLeast(0L)
         val previousBalance = (effectivePending - currentCharges).coerceAtLeast(0L)
         val total = currentCharges + previousBalance
-        val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}".trim()
         val propDisplay = "${property.name} ($unitLabel)".trim()
         return BillBreakdown(
             propertyName = propDisplay,
@@ -625,34 +784,342 @@ object WhatsAppBillingFormatter {
     }
 
     /**
-     * Exact Section 7 WhatsApp Message Template preview.
+     * Resolves a numeric bill amount with admin-configured default fallback when the unit value is 0.
+     */
+    fun resolveNumericVariableText(
+        amount: Long,
+        defaultFallback: String
+    ): String {
+        if (amount > 0L) return formatInrDigits(amount)
+        val parsedFallback = defaultFallback.filter { it.isDigit() }.toLongOrNull()
+        return if (parsedFallback != null && parsedFallback > 0L) {
+            formatInrDigits(parsedFallback)
+        } else {
+            defaultFallback.trim().ifBlank { "0" }
+        }
+    }
+
+    /**
+     * Resolves ordered Meta WhatsApp template parameter values for a bill using saved admin configuration
+     * and the persisted Firestore MonthlyBillRecord when available.
+     */
+    fun resolveTemplateParameters(
+        flat: FlatUnit,
+        property: PropertyConfig,
+        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() },
+        config: WhatsAppAutomationConfig = WhatsAppAutomationConfig(),
+        billRecord: MonthlyBillRecord? = null
+    ): List<Pair<String, String>> {
+        val b = computeBreakdown(flat, property, billingMonth, billRecord)
+        val fallbackRent = config.effectiveDefaultFor("rent")
+        val fallbackElec = config.effectiveDefaultFor("electricity")
+        val fallbackMaint = config.effectiveDefaultFor("maintenance")
+        val fallbackPrev = config.effectiveDefaultFor("previous_balance")
+        val fallbackTotal = config.effectiveDefaultFor("total_amount")
+        val tenantDisplay = billRecord?.tenantName?.trim()?.ifBlank { null }
+            ?: flat.tenantName.trim().ifBlank { config.effectiveDefaultFor("tenant_name") }
+
+        val valueMap = mapOf(
+            "tenant_name" to tenantDisplay,
+            "billing_month" to b.billingMonth.trim().ifBlank { config.effectiveDefaultFor("billing_month") },
+            "property_name" to b.propertyName.trim().ifBlank { config.effectiveDefaultFor("property_name") },
+            "rent" to resolveNumericVariableText(b.monthlyRent, fallbackRent),
+            "electricity" to resolveNumericVariableText(b.electricity, fallbackElec),
+            "maintenance" to resolveNumericVariableText(b.maintenance, fallbackMaint),
+            "previous_balance" to resolveNumericVariableText(b.previousBalance, fallbackPrev),
+            "total_amount" to resolveNumericVariableText(b.totalAmount, fallbackTotal),
+            "due_date" to b.dueDate.trim().ifBlank { config.effectiveDefaultFor("due_date") }
+        )
+
+        return config.effectiveTemplateVariablesOrder.map { key ->
+            key to (valueMap[key] ?: config.effectiveDefaultFor(key))
+        }
+    }
+
+    /**
+     * Builds the WhatsApp bill preview message using admin-configured template variables,
+     * labels, fallback defaults, currency symbol, greeting, and footer.
      */
     fun buildOfficialWhatsAppBillMessage(
         flat: FlatUnit,
         property: PropertyConfig,
-        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() }
+        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() },
+        config: WhatsAppAutomationConfig = WhatsAppAutomationConfig(),
+        billRecord: MonthlyBillRecord? = null
     ): String {
-        val b = computeBreakdown(flat, property, billingMonth)
+        val params = resolveTemplateParameters(flat, property, billingMonth, config, billRecord).toMap()
+        val enabledKeys = config.effectiveTemplateVariablesOrder
+        val currency = config.effectiveCurrencySymbol
+        val greeting = config.effectiveGreetingPrefix
+        val tenantDisplay = params["tenant_name"]
+            ?: billRecord?.tenantName?.ifBlank { null }
+            ?: flat.tenantName.ifBlank { config.effectiveDefaultFor("tenant_name") }
+        val monthDisplay = params["billing_month"]
+            ?: billRecord?.billingMonth?.ifBlank { null }
+            ?: billingMonth.ifBlank { config.effectiveDefaultFor("billing_month") }
+
+        val currencyKeys = setOf("rent", "electricity", "maintenance", "previous_balance", "total_amount")
+        val chargeLineKeys = enabledKeys.filter { it in setOf("rent", "electricity", "maintenance", "previous_balance") }
+
         return buildString {
-            appendLine("Dear ${flat.tenantName.ifBlank { "Tenant" }},")
+            appendLine("$greeting $tenantDisplay,")
             appendLine()
-            appendLine("Your rental bill for ${b.billingMonth} is ready.")
+            appendLine("Your rental bill for $monthDisplay is ready.")
+            if ("property_name" in enabledKeys) {
+                appendLine()
+                appendLine("${config.effectiveLabelFor("property_name")}: ${params["property_name"].orEmpty()}")
+            }
+            if (chargeLineKeys.isNotEmpty()) {
+                appendLine()
+                chargeLineKeys.forEach { key ->
+                    val label = config.effectiveLabelFor(key)
+                    val value = params[key].orEmpty()
+                    val formattedVal = if (key in currencyKeys) "$currency$value" else value
+                    appendLine("$label: $formattedVal")
+                }
+            }
+            if ("total_amount" in enabledKeys) {
+                appendLine()
+                appendLine("${config.effectiveLabelFor("total_amount")}: $currency${params["total_amount"].orEmpty()}")
+            }
+            if ("due_date" in enabledKeys) {
+                appendLine()
+                appendLine("${config.effectiveLabelFor("due_date")}: ${params["due_date"].orEmpty()}")
+            }
             appendLine()
-            appendLine("Property: ${b.propertyName}")
-            appendLine()
-            appendLine("Monthly Rent: ₹${formatInrDigits(b.monthlyRent)}")
-            appendLine("Electricity: ₹${formatInrDigits(b.electricity)}")
-            appendLine("Maintenance: ₹${formatInrDigits(b.maintenance)}")
-            appendLine("Previous Balance: ₹${formatInrDigits(b.previousBalance)}")
-            appendLine()
-            appendLine("Total Amount: ₹${formatInrDigits(b.totalAmount)}")
-            appendLine()
-            appendLine("Due Date: ${b.dueDate}")
-            appendLine()
-            appendLine("Please find your rental bill PDF attached.")
-            appendLine()
-            appendLine("Thank you.")
-            append("Rental Management Team.")
+            append(config.effectiveFooterText)
+        }
+    }
+
+    data class RenderedWhatsAppPreview(
+        val messageType: WhatsAppMessageType,
+        val templateName: String,
+        val languageCode: String,
+        val messageBody: String,
+        val pdfFileName: String?,
+        val resolvedParameters: List<Pair<String, String>>,
+        val recipientDisplay: String,
+        val isTestMode: Boolean,
+        val isEligible: Boolean,
+        val eligibilityReason: String,
+        val hasSavedBillRecord: Boolean = false,
+        val billId: String = "",
+        val billGeneratedAtMillis: Long = 0L,
+        val totalAmount: Long = 0L,
+        val isPaid: Boolean = false
+    )
+
+    /**
+     * Dynamically renders any official WhatsApp template (Monthly PDF Bill, Payment Reminder,
+     * Overdue Reminder, or Payment Confirmation) using real tenant Firestore data, persisted
+     * MonthlyBillRecord data (when generated), and saved admin template configuration.
+     */
+    fun buildMessagePreviewForType(
+        flat: FlatUnit,
+        property: PropertyConfig,
+        billingMonth: String = property.cycleMonth.ifBlank { currentCycleMonthLabel() },
+        messageType: WhatsAppMessageType = WhatsAppMessageType.MONTHLY_BILL,
+        config: WhatsAppAutomationConfig = WhatsAppAutomationConfig(),
+        billRecord: MonthlyBillRecord? = null
+    ): RenderedWhatsAppPreview {
+        val b = computeBreakdown(flat, property, billingMonth, billRecord)
+        val currency = config.effectiveCurrencySymbol
+        val greeting = config.effectiveGreetingPrefix
+        val tenantDisplay = billRecord?.tenantName?.trim()?.ifBlank { null }
+            ?: flat.tenantName.trim().ifBlank { config.effectiveDefaultFor("tenant_name") }
+        val isSettled = (billRecord?.paid == true) || flat.isRentSettled
+        val outstanding = when {
+            isSettled -> 0L
+            billRecord != null && billRecord.totalAmount > 0L -> billRecord.totalAmount
+            flat.effectivePendingAmount > 0L -> flat.effectivePendingAmount
+            else -> b.totalAmount
+        }
+        val outstandingText = formatInrDigits(outstanding)
+
+        val tenantPhoneValid = flat.validatedWhatsAppE164
+        val testPhoneValid = normalizeToE164OrNull(config.testPhoneNumber, "+91")
+        val recipientDisplay = when {
+            config.testMode && testPhoneValid != null -> "TEST → $testPhoneValid"
+            config.testMode -> "TEST MODE (set test phone in Settings)"
+            tenantPhoneValid != null -> tenantPhoneValid
+            else -> flat.effectiveWhatsAppNumberRaw.ifBlank { "No valid WhatsApp number" }
+        }
+
+        val (isEligible, eligibilityReason) = when {
+            flat.flatStatusEnum == FlatStatus.VACANT || flat.tenantName.isBlank() ->
+                false to "Unit is vacant"
+            !flat.whatsappOptIn ->
+                false to "Tenant consent opt-in is OFF"
+            !flat.whatsappNotificationsEnabled ->
+                false to "WhatsApp notifications disabled for this tenant"
+            tenantPhoneValid == null ->
+                false to "Invalid or missing tenant WhatsApp number"
+            config.testMode && testPhoneValid == null ->
+                false to "Set a valid Meta test phone in Settings"
+            messageType == WhatsAppMessageType.MONTHLY_BILL && !flat.whatsappSendBills ->
+                false to "Monthly bill alerts disabled for this tenant"
+            (messageType == WhatsAppMessageType.PAYMENT_REMINDER ||
+                messageType == WhatsAppMessageType.OVERDUE_REMINDER) && isSettled ->
+                false to "Payment already confirmed — reminders are blocked"
+            (messageType == WhatsAppMessageType.PAYMENT_REMINDER ||
+                messageType == WhatsAppMessageType.OVERDUE_REMINDER) && !flat.whatsappSendReminders ->
+                false to "Payment reminders disabled for this tenant"
+            messageType == WhatsAppMessageType.PAYMENT_CONFIRMATION && !flat.whatsappSendReceipts ->
+                false to "Payment receipts disabled for this tenant"
+            else -> true to "Ready to send via Meta Cloud API"
+        }
+
+        val safeUnitSlug = (billRecord?.flatNumber?.ifBlank { null } ?: flat.flatNumber)
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .ifBlank { "Unit" }
+        val lang = config.templateLanguageCode.ifBlank { "en" }
+        val hasSavedBill = billRecord != null
+        val savedBillId = billRecord?.id.orEmpty()
+        val savedGeneratedAt = billRecord?.generatedAtMillis ?: 0L
+
+        return when (messageType) {
+            WhatsAppMessageType.MONTHLY_BILL -> {
+                val orderedParams = resolveTemplateParameters(flat, property, billingMonth, config, billRecord)
+                    .map { (key, value) -> config.effectiveLabelFor(key) to value }
+                val resolvedPdfName = billRecord?.pdfFileName?.ifBlank { null }
+                    ?: "RentBill_${b.monthKey}_$safeUnitSlug.pdf"
+                RenderedWhatsAppPreview(
+                    messageType = messageType,
+                    templateName = config.billTemplateName.ifBlank { "rental_monthly_bill_pdf" },
+                    languageCode = lang,
+                    messageBody = buildOfficialWhatsAppBillMessage(flat, property, billingMonth, config, billRecord),
+                    pdfFileName = resolvedPdfName,
+                    resolvedParameters = orderedParams,
+                    recipientDisplay = recipientDisplay,
+                    isTestMode = config.testMode,
+                    isEligible = isEligible,
+                    eligibilityReason = eligibilityReason,
+                    hasSavedBillRecord = hasSavedBill,
+                    billId = savedBillId,
+                    billGeneratedAtMillis = savedGeneratedAt,
+                    totalAmount = b.totalAmount,
+                    isPaid = isSettled
+                )
+            }
+
+            WhatsAppMessageType.PAYMENT_REMINDER -> {
+                val body = buildString {
+                    appendLine("$greeting $tenantDisplay,")
+                    appendLine()
+                    appendLine("This is a friendly reminder that your rental payment for ${b.billingMonth} is pending.")
+                    appendLine()
+                    appendLine("${config.effectiveLabelFor("property_name")}: ${b.propertyName}")
+                    appendLine("Outstanding Amount: $currency$outstandingText")
+                    appendLine("${config.effectiveLabelFor("due_date")}: ${b.dueDate}")
+                    appendLine()
+                    appendLine("Kindly clear the dues before the due date. Please ignore if already paid.")
+                    appendLine()
+                    append("Thank you.\nRental Management Team.")
+                }
+                RenderedWhatsAppPreview(
+                    messageType = messageType,
+                    templateName = config.reminderTemplateName.ifBlank { "rental_payment_reminder" },
+                    languageCode = lang,
+                    messageBody = body,
+                    pdfFileName = null,
+                    resolvedParameters = listOf(
+                        config.effectiveLabelFor("tenant_name") to tenantDisplay,
+                        config.effectiveLabelFor("billing_month") to b.billingMonth,
+                        config.effectiveLabelFor("property_name") to b.propertyName,
+                        "Outstanding Amount" to outstandingText,
+                        config.effectiveLabelFor("due_date") to b.dueDate
+                    ),
+                    recipientDisplay = recipientDisplay,
+                    isTestMode = config.testMode,
+                    isEligible = isEligible,
+                    eligibilityReason = eligibilityReason,
+                    hasSavedBillRecord = hasSavedBill,
+                    billId = savedBillId,
+                    billGeneratedAtMillis = savedGeneratedAt,
+                    totalAmount = b.totalAmount,
+                    isPaid = isSettled
+                )
+            }
+
+            WhatsAppMessageType.OVERDUE_REMINDER -> {
+                val body = buildString {
+                    appendLine("$greeting $tenantDisplay,")
+                    appendLine()
+                    appendLine("Your rental payment for ${b.billingMonth} is now overdue.")
+                    appendLine()
+                    appendLine("${config.effectiveLabelFor("property_name")}: ${b.propertyName}")
+                    appendLine("Overdue Balance: $currency$outstandingText")
+                    appendLine("Original ${config.effectiveLabelFor("due_date")}: ${b.dueDate}")
+                    appendLine()
+                    appendLine("Please settle the outstanding balance at the earliest to avoid late fees.")
+                    appendLine()
+                    append("Thank you.\nRental Management Team.")
+                }
+                RenderedWhatsAppPreview(
+                    messageType = messageType,
+                    templateName = config.overdueTemplateName.ifBlank { "rental_overdue_reminder" },
+                    languageCode = lang,
+                    messageBody = body,
+                    pdfFileName = null,
+                    resolvedParameters = listOf(
+                        config.effectiveLabelFor("tenant_name") to tenantDisplay,
+                        config.effectiveLabelFor("billing_month") to b.billingMonth,
+                        config.effectiveLabelFor("property_name") to b.propertyName,
+                        "Overdue Balance" to outstandingText,
+                        config.effectiveLabelFor("due_date") to b.dueDate
+                    ),
+                    recipientDisplay = recipientDisplay,
+                    isTestMode = config.testMode,
+                    isEligible = isEligible,
+                    eligibilityReason = eligibilityReason,
+                    hasSavedBillRecord = hasSavedBill,
+                    billId = savedBillId,
+                    billGeneratedAtMillis = savedGeneratedAt,
+                    totalAmount = b.totalAmount,
+                    isPaid = isSettled
+                )
+            }
+
+            WhatsAppMessageType.PAYMENT_CONFIRMATION -> {
+                val paidDisplay = formatInrDigits(b.totalAmount)
+                val receiptRef = "RL-${b.monthKey}"
+                val body = buildString {
+                    appendLine("$greeting $tenantDisplay,")
+                    appendLine()
+                    appendLine("We have received your rental payment for ${b.billingMonth}. Thank you!")
+                    appendLine()
+                    appendLine("${config.effectiveLabelFor("property_name")}: ${b.propertyName}")
+                    appendLine("Amount Paid: $currency$paidDisplay")
+                    appendLine("Payment Mode: UPI")
+                    appendLine("Receipt Ref: $receiptRef")
+                    appendLine()
+                    append("Thank you.\nRental Management Team.")
+                }
+                RenderedWhatsAppPreview(
+                    messageType = messageType,
+                    templateName = config.confirmationTemplateName.ifBlank { "rental_payment_confirmation" },
+                    languageCode = lang,
+                    messageBody = body,
+                    pdfFileName = null,
+                    resolvedParameters = listOf(
+                        config.effectiveLabelFor("tenant_name") to tenantDisplay,
+                        config.effectiveLabelFor("billing_month") to b.billingMonth,
+                        config.effectiveLabelFor("property_name") to b.propertyName,
+                        "Amount Paid" to paidDisplay,
+                        "Payment Mode" to "UPI",
+                        "Receipt Ref" to receiptRef
+                    ),
+                    recipientDisplay = recipientDisplay,
+                    isTestMode = config.testMode,
+                    isEligible = isEligible,
+                    eligibilityReason = eligibilityReason,
+                    hasSavedBillRecord = hasSavedBill,
+                    billId = savedBillId,
+                    billGeneratedAtMillis = savedGeneratedAt,
+                    totalAmount = b.totalAmount,
+                    isPaid = isSettled
+                )
+            }
         }
     }
 }

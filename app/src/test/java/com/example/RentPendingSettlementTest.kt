@@ -242,12 +242,12 @@ class RentPendingSettlementTest {
         }
         composeTestRule.waitForIdle()
 
-        // Unpaid flat must display Rent Pending badge and manual Mark Rent Received button
+        // Unpaid flat must display red Due text and manual Mark Rent Received button
         composeTestRule.onNodeWithTag("tenants_list")
             .performScrollToNode(hasTestTag("rent_status_badge_101"))
         composeTestRule.onNodeWithTag("rent_status_badge_101")
             .assertIsDisplayed()
-            .assertTextContains("Rent Pending", substring = true)
+            .assertTextContains("Due", substring = true)
 
         composeTestRule.onNodeWithTag("tenants_list")
             .performScrollToNode(hasTestTag("collect_rent_101"))
@@ -303,7 +303,6 @@ class RentPendingSettlementTest {
                     onOpenNewCycleModal = {},
                     onSyncAllUscs = {},
                     onDispatchBill = { _, _ -> },
-                    onDispatchAllPending = {},
                     onOpenTsspdclModal = {},
                     onViewDispatchReceipt = {},
                     onCollectRent = { collectedFromBills = it }
@@ -312,12 +311,12 @@ class RentPendingSettlementTest {
         }
         composeTestRule.waitForIdle()
 
-        // Unpaid bill shows Rent Pending pill and manual Mark Rent Received button
+        // Unpaid bill shows red Due text and manual Mark Rent Received button
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
             .performScrollToNode(hasTestTag("bill_rent_status_201"))
         composeTestRule.onNodeWithTag("bill_rent_status_201")
             .assertIsDisplayed()
-            .assertTextContains("Rent Pending", substring = true)
+            .assertTextContains("Due", substring = true)
 
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
             .performScrollToNode(hasTestTag("bill_mark_received_201"))

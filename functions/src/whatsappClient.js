@@ -147,6 +147,8 @@ export function verifyMetaWebhookSignature(rawBody, signatureHeader, appSecret) 
   if (!headerStr.startsWith("sha256=")) return false;
 
   const providedHex = headerStr.slice("sha256=".length);
+  if (!/^[0-9a-f]{64}$/i.test(providedHex)) return false;
+
   const expectedHex = crypto
     .createHmac("sha256", String(appSecret))
     .update(Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody), "utf8"))

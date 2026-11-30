@@ -9,11 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
-import com.example.data.IndiaElectricityCatalog
 import com.example.data.RentLedgerRepository
-import com.example.data.TgspdclBillFetcher
-import com.example.data.TgspdclFetchResult
-import com.example.data.TgspdclFetchedBill
 import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PropertyConfig
@@ -142,11 +138,14 @@ class CommonCurrentBillTest {
         val pendingFlat = sampleFlats().first()
         val zeroCommonFlat = pendingFlat.copy(commonElectricityAmount = 0L)
 
-        assertEquals(16500L, pendingFlat.totalPayableBill)
-        assertEquals(16100L, zeroCommonFlat.totalPayableBill)
+        // Individual electricityBillAmount (800) is tracked in Tenants only and excluded from rent bill total:
+        // 15000 (rent) + 400 (residential common) + 300 (water) = 15700; without common = 15300
+        assertEquals(15700L, pendingFlat.totalPayableBill)
+        assertEquals(15300L, zeroCommonFlat.totalPayableBill)
 
         val messageWithCommon = PlatformActions.buildBillMessageText(property, pendingFlat)
         assertTrue(messageWithCommon.contains("• Common Current Bill: ₹400"))
+        assertFalse(messageWithCommon.contains("₹800"))
 
         val messageWithoutCommon = PlatformActions.buildBillMessageText(property, zeroCommonFlat)
         assertFalse(messageWithoutCommon.contains("Common Current Bill"))
@@ -261,176 +260,6 @@ class CommonCurrentBillTest {
         assertEquals(false, capturedSplitEqual)
         assertEquals(true, capturedAddToPending)
         assertEquals(true, capturedLogExpense)
-    }
-
-    @Test
-    fun `tgspdcl bill fetcher validates USC and parses JSON and HTML bill responses cleanly`() {
-        assertEquals("TGSPDCL", IndiaElectricityCatalog.resolveForCommonCurrentBill().id)
-        assertEquals("USC Number", IndiaElectricityCatalog.resolveForCommonCurrentBill().consumerIdLabel)
-
-        assertEquals("104829104", TgspdclBillFetcher.sanitizeUscNumber("1048-29104 "))
-        assertTrue(TgspdclBillFetcher.isValidUscNumber("104829104"))
-        assertFalse(TgspdclBillFetcher.isValidUscNumber("123"))
-
-        // JSON response from TGSPDCL service
-        val jsonBody = """
-            {
-              "uscNo": "104829104",
-              "consumerName": "LAKSHMI RESIDENCY COMMON",
-              "serviceNo": "S1234567",
-              "billMonth": "Nov 2026",
-              "dueDate": "28-Nov-2026",
-              "billedUnits": 185,
-              "totalAmount": "1,640.40"
-            }
-        """.trimIndent()
-        val parsedJson = TgspdclBillFetcher.parseTgspdclResponse("104829104", jsonBody)
-        assertEquals(1640L, parsedJson?.billAmountInr)
-        assertEquals("LAKSHMI RESIDENCY COMMON", parsedJson?.consumerName)
-        assertEquals(185L, parsedJson?.unitsConsumed)
-        assertEquals("28-Nov-2026", parsedJson?.dueDate)
-
-        // HTML table response from TGSPDCL online bill enquiry
-        val htmlBody = """
-            <html><body>
-              <table>
-                <tr><td>Consumer Name</td><td>SUNRISE APARTMENTS LIFT</td></tr>
-                <tr><td>Bill Month</td><td>Nov-2026</td></tr>
-                <tr><td>Billed Units</td><td>220</td></tr>
-                <tr><td>Total Amount Payable</td><td>Rs. 2,180.00</td></tr>
-                <tr><td>Due Date</td><td>30-11-2026</td></tr>
-              </table>
-            </body></html>
-        """.trimIndent()
-        val parsedHtml = TgspdclBillFetcher.parseTgspdclResponse("104829104", htmlBody)
-        assertEquals(2180L, parsedHtml?.billAmountInr)
-        assertEquals("SUNRISE APARTMENTS LIFT", parsedHtml?.consumerName)
-        assertEquals(220L, parsedHtml?.unitsConsumed)
-
-        // CAPTCHA / form-only page must return null (never fabricate fake amounts)
-        val captchaPage = "<html><body><form>Enter USC Number and Captcha to proceed</form></body></html>"
-        assertNull(TgspdclBillFetcher.parseTgspdclResponse("104829104", captchaPage))
-    }
-
-    @Test
-    fun `common current bill sheet fetches live TGSPDCL bill by USC and splits equally across occupied units`() {
-        var appliedAmount: Long? = null
-        var appliedSplitEqual: Boolean? = null
-        var appliedMeterNo: String? = null
-
-        composeTestRule.setContent {
-            RentLedgerTheme {
-                CommonCurrentBillSheet(
-                    property = sampleProperty().copy(
-                        electricityState = "Karnataka",
-                        electricityBoardId = "BESCOM"
-                    ),
-                    flats = sampleFlats(),
-                    onApplyCommonCurrentBill = { _, _, _, _ -> },
-                    onApplyWithCommonMeterNo = { amount, splitEqual, _, _, meterNo ->
-                        appliedAmount = amount
-                        appliedSplitEqual = splitEqual
-                        appliedMeterNo = meterNo
-                    },
-                    onDismiss = {},
-                    tgspdclFetcher = { usc ->
-                        TgspdclFetchResult.Success(
-                            TgspdclFetchedBill(
-                                uscNumber = TgspdclBillFetcher.sanitizeUscNumber(usc),
-                                billAmountInr = 1600L,
-                                consumerName = "Lakshmi Residency Common",
-                                billMonth = "Nov 2026",
-                                dueDate = "28-Nov-2026",
-                                unitsConsumed = 190L,
-                                sourceLabel = "TGSPDCL Billing Info"
-                            )
-                        )
-                    }
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // Always uses TGSPDCL for common current bill
-        composeTestRule.onNodeWithText("TGSPDCL • Telangana").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("common_meter_consumer_input")
-            .performScrollTo()
-            .performTextReplacement("104829104")
-        composeTestRule.onNodeWithTag("common_bill_open_portal_button")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("common_bill_tgspdcl_success")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Add ₹800 to Bills")
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("apply_common_current_button")
-            .performScrollTo()
-            .performClick()
-
-        assertEquals(1600L, appliedAmount)
-        assertEquals(true, appliedSplitEqual)
-        assertEquals("104829104", appliedMeterNo)
-    }
-
-    @Test
-    fun `common current bill sheet shows TGSPDCL BillDesk and scan actions when portal blocks direct fetch`() {
-        var openedUrl: String? = null
-        var copiedUsc: String? = null
-        var scanRequestedUsc: String? = null
-
-        composeTestRule.setContent {
-            RentLedgerTheme {
-                CommonCurrentBillSheet(
-                    property = sampleProperty(),
-                    flats = sampleFlats(),
-                    onApplyCommonCurrentBill = { _, _, _, _ -> },
-                    onDismiss = {},
-                    onFetchBillClick = { usc -> scanRequestedUsc = usc },
-                    onOpenUrlWithCopy = { url, _, usc ->
-                        openedUrl = url
-                        copiedUsc = usc
-                    },
-                    tgspdclFetcher = {
-                        TgspdclFetchResult.PortalGateOrBlocked(
-                            httpCode = 403,
-                            portalUrl = TgspdclBillFetcher.TGSPDCL_BILLING_INFO_URL,
-                            billDeskUrl = TgspdclBillFetcher.TGSPDCL_BILLDESK_URL,
-                            message = "TGSPDCL portal returned HTTP 403 on direct fetch."
-                        )
-                    }
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("common_meter_consumer_input")
-            .performScrollTo()
-            .performTextReplacement("104829104")
-        composeTestRule.onNodeWithTag("common_bill_open_portal_button")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("common_bill_tgspdcl_blocked")
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("common_bill_tgspdcl_billdesk_button")
-            .performScrollTo()
-            .performClick()
-        assertEquals(TgspdclBillFetcher.TGSPDCL_BILLDESK_URL, openedUrl)
-        assertEquals("104829104", copiedUsc)
-
-        composeTestRule.onNodeWithTag("common_bill_tgspdcl_scan_button")
-            .performScrollTo()
-            .performClick()
-        assertEquals("104829104", scanRequestedUsc)
     }
 
     @Test

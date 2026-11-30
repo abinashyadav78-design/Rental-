@@ -26,6 +26,16 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.email is string && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.photoUrl is string && data.photoUrl.size() <= 500 &&
+             data.registeredAtMillis is int && data.registeredAtMillis >= 0 &&
+             data.lastLoginAtMillis is int && data.lastLoginAtMillis >= 0 &&
+             data.loginCount is int && data.loginCount >= 1 && data.loginCount <= 10000000;
+    }
+
     function isValidPropertyConfig(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
@@ -91,7 +101,11 @@ service cloud.firestore {
              (!('whatsappNotificationsEnabled' in data) || data.whatsappNotificationsEnabled is bool) &&
              (!('whatsappSendBills' in data) || data.whatsappSendBills is bool) &&
              (!('whatsappSendReminders' in data) || data.whatsappSendReminders is bool) &&
-             (!('whatsappSendReceipts' in data) || data.whatsappSendReceipts is bool);
+             (!('whatsappSendReceipts' in data) || data.whatsappSendReceipts is bool) &&
+             (!('electricityBillPaid' in data) || data.electricityBillPaid is bool) &&
+             (!('electricityBillDueDate' in data) || (data.electricityBillDueDate is string && data.electricityBillDueDate.size() <= 40)) &&
+             (!('electricityPaymentDetail' in data) || (data.electricityPaymentDetail is string && data.electricityPaymentDetail.size() <= 140)) &&
+             (!('electricityLastUpdatedMillis' in data) || (data.electricityLastUpdatedMillis is int && data.electricityLastUpdatedMillis >= 0));
     }
 
     function isValidExpenseEntry(data, userId) {
@@ -173,7 +187,13 @@ service cloud.firestore {
              data.overdueTemplateName is string && data.overdueTemplateName.size() >= 1 && data.overdueTemplateName.size() <= 80 &&
              data.confirmationTemplateName is string && data.confirmationTemplateName.size() >= 1 && data.confirmationTemplateName.size() <= 80 &&
              data.templateLanguageCode is string && data.templateLanguageCode.size() >= 2 && data.templateLanguageCode.size() <= 16 &&
-             data.functionsBaseUrl is string && data.functionsBaseUrl.size() <= 200;
+             data.functionsBaseUrl is string && data.functionsBaseUrl.size() <= 200 &&
+             (!('templateVariablesOrder' in data) || (data.templateVariablesOrder is list && data.templateVariablesOrder.size() >= 1 && data.templateVariablesOrder.size() <= 15)) &&
+             (!('templateVariableLabels' in data) || (data.templateVariableLabels is map && data.templateVariableLabels.size() <= 20)) &&
+             (!('templateVariableDefaults' in data) || (data.templateVariableDefaults is map && data.templateVariableDefaults.size() <= 20)) &&
+             (!('templateCurrencySymbol' in data) || (data.templateCurrencySymbol is string && data.templateCurrencySymbol.size() >= 1 && data.templateCurrencySymbol.size() <= 8)) &&
+             (!('templateGreetingPrefix' in data) || (data.templateGreetingPrefix is string && data.templateGreetingPrefix.size() >= 1 && data.templateGreetingPrefix.size() <= 40)) &&
+             (!('templateFooterText' in data) || (data.templateFooterText is string && data.templateFooterText.size() <= 300));
     }
 
     function isValidMonthlyBillRecord(data, userId) {
@@ -268,6 +288,8 @@ service cloud.firestore {
                          'whatsappCountryCode', 'whatsappNumber', 'whatsappOptIn',
                          'whatsappNotificationsEnabled', 'whatsappSendBills',
                          'whatsappSendReminders', 'whatsappSendReceipts',
+                         'electricityBillPaid', 'electricityBillDueDate',
+                         'electricityPaymentDetail', 'electricityLastUpdatedMillis',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -286,6 +308,8 @@ service cloud.firestore {
                          'dueLabel', 'nextDueLabel', 'uscNumber', 'eroName',
                          'prevMeterReading', 'currMeterReading', 'unitsConsumed',
                          'electricityBillAmount', 'commonElectricityAmount', 'waterBillAmount',
+                         'electricityBillPaid', 'electricityBillDueDate',
+                         'electricityPaymentDetail', 'electricityLastUpdatedMillis',
                          'billDispatchStatus', 'billStatusDetail', 'idVerified', 'autoDebit',
                          'avatarKey', 'unitCategory', 'aadhaarNumber', 'aadhaarDocName',
                          'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
@@ -435,7 +459,10 @@ service cloud.firestore {
                          'billGenerationDay', 'billSendDay', 'paymentReminderDay', 'overdueReminderDay',
                          'testMode', 'testPhoneNumber', 'billTemplateName', 'reminderTemplateName',
                          'overdueTemplateName', 'confirmationTemplateName', 'templateLanguageCode',
-                         'functionsBaseUrl', 'createdAt', 'updatedAt'
+                         'functionsBaseUrl',
+                         'templateVariablesOrder', 'templateVariableLabels', 'templateVariableDefaults',
+                         'templateCurrencySymbol', 'templateGreetingPrefix', 'templateFooterText',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
@@ -451,7 +478,10 @@ service cloud.firestore {
                          'billGenerationDay', 'billSendDay', 'paymentReminderDay', 'overdueReminderDay',
                          'testMode', 'testPhoneNumber', 'billTemplateName', 'reminderTemplateName',
                          'overdueTemplateName', 'confirmationTemplateName', 'templateLanguageCode',
-                         'functionsBaseUrl', 'updatedAt'
+                         'functionsBaseUrl',
+                         'templateVariablesOrder', 'templateVariableLabels', 'templateVariableDefaults',
+                         'templateCurrencySymbol', 'templateGreetingPrefix', 'templateFooterText',
+                         'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(configId);
     }
@@ -507,6 +537,58 @@ service cloud.firestore {
     // Server-only webhook lookup index (Admin SDK only; never accessible from client)
     match /whatsappMessageIndex/{wamid} {
       allow read, write: if false;
+    }
+
+    // Server-only transactional idempotency lock for scheduled 1st-of-month bill generation
+    // (Admin SDK only; never readable or writable from client apps)
+    match /monthlyBillGenerationRuns/{runId} {
+      allow read, write: if false;
+    }
+
+    // Immutable audit trail of automated and manual monthly cycle bill generation runs.
+    // Written exclusively by Firebase Cloud Functions (Admin SDK); owner read-only.
+    match /users/{userId}/billGenerationRuns/{runId} {
+      allow get: if isOwner(userId) && isValidId(runId);
+      allow list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    // Persistent owner account profile storing Day-1 registration timestamp, email ID, and login metadata.
+    // Day-1 registration fields (userId, registeredAt, registeredAtMillis, createdAt) are strictly immutable,
+    // and client deletion is prohibited so the registration record is preserved permanently.
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName', 'photoUrl',
+                         'registeredAtMillis', 'lastLoginAtMillis', 'loginCount',
+                         'registeredAt', 'lastLoginAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'photoUrl',
+                         'registeredAtMillis', 'lastLoginAtMillis', 'loginCount',
+                         'registeredAt', 'lastLoginAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().registeredAt is timestamp && incoming().registeredAt <= request.time &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().registeredAt == existing().registeredAt &&
+                       incoming().registeredAtMillis == existing().registeredAtMillis &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().loginCount >= existing().loginCount &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'email', 'displayName', 'photoUrl',
+                         'lastLoginAt', 'lastLoginAtMillis', 'loginCount', 'updatedAt'
+                       ]);
+      allow delete: if false;
     }
   }
 }

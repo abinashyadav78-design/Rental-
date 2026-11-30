@@ -250,7 +250,6 @@ class RentLedgerAiTest {
                     onOpenNewCycleModal = {},
                     onSyncAllUscs = {},
                     onDispatchBill = { _, _ -> },
-                    onDispatchAllPending = {},
                     onOpenTsspdclModal = {},
                     onViewDispatchReceipt = {},
                     onDraftNoticeWithAi = { draftedFlatNumber = it.flatNumber }

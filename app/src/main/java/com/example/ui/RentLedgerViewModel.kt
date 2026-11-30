@@ -11,6 +11,7 @@ import com.example.data.IndiaElectricityCatalog
 import com.example.data.RentLedgerRepository
 import com.example.data.WhatsAppFunctionsClient
 import com.example.data.formatFirestoreErrorMessage
+import com.example.data.model.AccountVaultSummary
 import com.example.data.model.BillDispatchStatus
 import com.example.data.model.CashFlowEntry
 import com.example.data.model.ExpenseCategory
@@ -26,8 +27,15 @@ import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
 import com.example.data.model.UiState
 import com.example.data.model.UnitCategory
+import com.example.data.model.UserAccountProfile
 import com.example.data.model.WhatsAppAutomationConfig
 import com.example.data.model.WhatsAppMessageLog
+import com.example.data.model.formatOrdinalDay
+import com.example.notifications.AutoCycleBillScheduler
+import com.example.notifications.DiscomMessageType
+import com.example.notifications.DiscomSmsMatcher
+import com.example.notifications.DiscomSmsMatcher.toUscSnapshot
+import com.example.notifications.PendingDiscomSmsEvent
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -140,7 +148,8 @@ data class RentLedgerDashboardData(
     } else {
         activeProperty.rentTarget.coerceAtLeast(0L)
     },
-    val allFlats: List<FlatUnit> = flats
+    val allFlats: List<FlatUnit> = flats,
+    val accountVaultSummary: AccountVaultSummary = AccountVaultSummary()
 )
 
 data class DashboardTotalsSummary(
@@ -242,6 +251,46 @@ class RentLedgerViewModel(
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = emptyList()
             )
+
+    val userProfile: StateFlow<UserAccountProfile?> =
+        repository.observeUserProfile(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                Log.w(TAG, "Error observing user account profile", firestoreError ?: error)
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = null
+            )
+
+    private var loginProfileSynced = false
+
+    fun syncUserLoginProfile(
+        email: String?,
+        displayName: String?,
+        photoUrl: String?,
+        authCreationTimestampMillis: Long?
+    ) {
+        if (loginProfileSynced) return
+        loginProfileSynced = true
+        viewModelScope.launch {
+            repository.syncUserProfileOnLogin(
+                userId = currentUserId,
+                email = email,
+                displayName = displayName,
+                photoUrl = photoUrl,
+                authCreationTimestampMillis = authCreationTimestampMillis
+            ).onFailure { err ->
+                loginProfileSynced = false
+                Log.w(TAG, "Failed to sync Day-1 user login profile", err)
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -418,7 +467,15 @@ class RentLedgerViewModel(
                 totalMonthlyRent = totals.totalMonthlyRent,
                 totalExpectedAmount = totals.totalExpectedAmount,
                 effectiveRentTarget = totals.effectiveRentTarget,
-                allFlats = streams.flats
+                allFlats = streams.flats,
+                accountVaultSummary = AccountVaultSummary(
+                    propertiesCount = streams.properties.size,
+                    unitsCount = streams.flats.size,
+                    cashFlowsCount = streams.cashFlows.size,
+                    expensesCount = streams.expenses.size,
+                    pastTenantsCount = streams.pastTenants.size,
+                    maintenanceRequestsCount = streams.maintenanceRequests.size
+                )
             )
         ) as UiState<RentLedgerDashboardData>
         }.catch { error ->
@@ -675,6 +732,42 @@ class RentLedgerViewModel(
                 )
             }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Failed to save unit")
+            }
+        }
+    }
+
+    fun updateTenantWhatsAppConfig(
+        flat: FlatUnit,
+        countryCode: String,
+        mobileNumber: String,
+        notificationConsent: Boolean,
+        notificationsEnabled: Boolean = notificationConsent,
+        sendBills: Boolean? = null,
+        sendReminders: Boolean? = null,
+        sendReceipts: Boolean? = null,
+        onSaved: () -> Unit = {},
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateTenantWhatsAppConfig(
+                userId = currentUserId,
+                flatId = flat.id,
+                countryCode = countryCode,
+                mobileNumber = mobileNumber,
+                notificationConsent = notificationConsent,
+                existingTenantPhone = flat.tenantPhone,
+                notificationsEnabled = notificationsEnabled,
+                sendBills = sendBills,
+                sendReminders = sendReminders,
+                sendReceipts = sendReceipts
+            ).onSuccess {
+                onSaved()
+                onComplete(true)
+                val prefix = flat.unitCategoryEnum.unitPrefix
+                emitToast("Saved WhatsApp Settings for $prefix ${flat.flatNumber}")
+            }.onFailure { err ->
+                onComplete(false)
+                emitToast(formatFirestoreErrorMessage(err, "Failed to save WhatsApp settings"))
             }
         }
     }
@@ -1167,16 +1260,304 @@ class RentLedgerViewModel(
         }
     }
 
+    private val processedDiscomEventIdsInSession = mutableSetOf<String>()
+
+    fun processDiscomSmsEvent(
+        event: PendingDiscomSmsEvent,
+        flats: List<FlatUnit>,
+        activeProperty: PropertyConfig? = null,
+        allProperties: List<PropertyConfig> = emptyList(),
+        onProcessed: (Boolean) -> Unit = {}
+    ) {
+        if (!processedDiscomEventIdsInSession.add(event.eventId)) {
+            onProcessed(true)
+            return
+        }
+
+        // Rule 1: Common meter bills starting with 111138003 -> Residential flats ONLY
+        if (event.isCommonBill || DiscomSmsMatcher.isCommonBillUsc(event.matchedUscNumber)) {
+            val targetProp = allProperties.firstOrNull { it.id == event.propertyId }
+                ?: activeProperty
+                ?: allProperties.firstOrNull()
+            if (targetProp == null || targetProp.id.isBlank()) {
+                processedDiscomEventIdsInSession.remove(event.eventId)
+                onProcessed(false)
+                return
+            }
+            val propFlats = flats.filter { it.propertyId == targetProp.id }.ifEmpty { flats }
+            val residentialCount = RentLedgerRepository.filterFlatsForCommonBillScope(
+                propFlats,
+                com.example.data.model.CommonBillTargetScope.RESIDENTIAL
+            ).size
+            if (event.messageType == DiscomMessageType.BILL_GENERATED && residentialCount == 0) {
+                emitToast("Common bill USC ${event.matchedUscNumber} skipped: no occupied Residential flats")
+                onProcessed(true)
+                return
+            }
+            viewModelScope.launch {
+                repository.applyCommonDiscomSmsEvent(
+                    userId = currentUserId,
+                    propertyId = targetProp.id,
+                    flats = propFlats,
+                    event = event,
+                    cycleMonth = targetProp.cycleMonth
+                ).onSuccess { perFlat ->
+                    val amtText = if (event.amountInr > 0L) "₹${event.amountInr}" else ""
+                    if (event.messageType == DiscomMessageType.PAYMENT_DONE) {
+                        emitToast("${event.discomName} Common Bill PAID $amtText (USC ${event.matchedUscNumber})".replace("  ", " "))
+                    } else {
+                        emitToast("${event.discomName} Common Bill $amtText (USC ${event.matchedUscNumber}) → ₹$perFlat/flat in $residentialCount Residential flat(s) only")
+                    }
+                    onProcessed(true)
+                }.onFailure { err ->
+                    processedDiscomEventIdsInSession.remove(event.eventId)
+                    Log.w(TAG, "Failed to apply common DISCOM SMS event", err)
+                    onProcessed(false)
+                }
+            }
+            return
+        }
+
+        // Rule 2: Individual tenant USC -> Tenants section ONLY (not added to rent bill)
+        val targetFlat = flats.firstOrNull { it.id == event.flatId }
+            ?: flats.firstOrNull {
+                val norm = DiscomSmsMatcher.normalizeUsc(it.uscNumber)
+                norm.isNotBlank() && norm == DiscomSmsMatcher.normalizeUsc(event.matchedUscNumber)
+            }
+        if (targetFlat == null) {
+            onProcessed(true)
+            return
+        }
+        viewModelScope.launch {
+            repository.applyDiscomSmsEvent(currentUserId, targetFlat, event)
+                .onSuccess {
+                    val unitLabel = "${targetFlat.unitCategoryEnum.unitPrefix} ${targetFlat.flatNumber}"
+                    val amtText = if (event.amountInr > 0L) "₹${event.amountInr}" else ""
+                    if (event.messageType == DiscomMessageType.PAYMENT_DONE) {
+                        emitToast("${event.discomName} bill PAID ${amtText.ifBlank { "" }} synced to Tenants • $unitLabel (USC ${event.matchedUscNumber})".replace("  ", " "))
+                    } else {
+                        emitToast("${event.discomName} bill $amtText placed in Tenants for $unitLabel (not included in rent bill)")
+                    }
+                    onProcessed(true)
+                }
+                .onFailure { err ->
+                    processedDiscomEventIdsInSession.remove(event.eventId)
+                    Log.w(TAG, "Failed to apply DISCOM SMS event", err)
+                    onProcessed(false)
+                }
+        }
+    }
+
+    fun importDiscomSmsText(
+        rawMessage: String,
+        allFlats: List<FlatUnit>,
+        allProperties: List<PropertyConfig>,
+        activeProperty: PropertyConfig,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val propsById = allProperties.associateBy { it.id }
+        val snapshots = allFlats.mapNotNull { flat ->
+            val prop = propsById[flat.propertyId] ?: activeProperty
+            val discom = IndiaElectricityCatalog.resolveForProperty(prop)
+            flat.toUscSnapshot(prop.name, discom.shortName, prop.cycleMonth)
+        }
+        val parsed = DiscomSmsMatcher.parseMessageText(
+            rawMessage = rawMessage,
+            knownUscNumbers = snapshots.map { it.uscNumber }
+        )
+        if (parsed == null) {
+            val msg = "Could not detect a TGSPDCL / DISCOM electricity bill or payment confirmation with a valid USC number."
+            emitToast(msg)
+            onResult(false, msg)
+            return
+        }
+
+        // Common meter bills starting with 111138003 -> automatically split to Residential flats ONLY
+        if (parsed.isCommonBill) {
+            val commonEvent = DiscomSmsMatcher.buildCommonBillEvent(
+                parsed = parsed,
+                propertyId = activeProperty.id,
+                propertyName = activeProperty.name,
+                eventIdPrefix = "manual_discom_common"
+            )
+            if (commonEvent == null) {
+                val msg = "Invalid common meter USC number."
+                emitToast(msg)
+                onResult(false, msg)
+                return
+            }
+            val propFlats = allFlats.filter { it.propertyId == activeProperty.id }.ifEmpty { allFlats }
+            val resCount = RentLedgerRepository.filterFlatsForCommonBillScope(
+                propFlats,
+                com.example.data.model.CommonBillTargetScope.RESIDENTIAL
+            ).size
+            if (commonEvent.messageType == DiscomMessageType.BILL_GENERATED && resCount == 0) {
+                val msg = "No occupied Residential flats found to include common bill USC ${commonEvent.matchedUscNumber}."
+                emitToast(msg)
+                onResult(false, msg)
+                return
+            }
+            processDiscomSmsEvent(
+                event = commonEvent,
+                flats = allFlats,
+                activeProperty = activeProperty,
+                allProperties = allProperties
+            ) { success ->
+                if (success) {
+                    val perFlat = RentLedgerRepository.computeCommonCurrentPerFlat(commonEvent.amountInr, resCount, true)
+                    val detail = if (commonEvent.messageType == DiscomMessageType.PAYMENT_DONE) {
+                        "${commonEvent.discomName} Common Bill PAID (USC ${commonEvent.matchedUscNumber})"
+                    } else {
+                        "${commonEvent.discomName} Common Bill ₹${commonEvent.amountInr} (USC ${commonEvent.matchedUscNumber}) → ₹$perFlat/flat to $resCount Residential flat(s) only"
+                    }
+                    onResult(true, detail)
+                } else {
+                    onResult(false, "Failed to update Firestore for common USC ${commonEvent.matchedUscNumber}")
+                }
+            }
+            return
+        }
+
+        if (snapshots.isEmpty()) {
+            val msg = "Add a USC / Consumer number in a tenant's profile first (or paste a 111138003* common bill)."
+            emitToast(msg)
+            onResult(false, msg)
+            return
+        }
+        val matched = DiscomSmsMatcher.matchTenantByUsc(parsed, snapshots)
+        if (matched == null) {
+            val msg = "No tenant matches USC/Consumer number ${parsed.uscCandidates.firstOrNull().orEmpty()}. Check the USC number saved in Tenants."
+            emitToast(msg)
+            onResult(false, msg)
+            return
+        }
+        val event = PendingDiscomSmsEvent(
+            eventId = "manual_discom_${matched.snapshot.flatId}_${System.currentTimeMillis()}",
+            flatId = matched.snapshot.flatId,
+            propertyId = matched.snapshot.propertyId,
+            flatNumber = matched.snapshot.flatNumber,
+            unitPrefix = matched.snapshot.unitPrefix,
+            tenantName = matched.snapshot.tenantName,
+            matchedUscNumber = matched.matchedUscNumber,
+            discomName = matched.parsed.discomName,
+            messageType = matched.parsed.messageType,
+            amountInr = matched.parsed.amountInr,
+            unitsConsumed = matched.parsed.unitsConsumed,
+            prevReading = matched.parsed.prevReading,
+            currReading = matched.parsed.currReading,
+            dueDateLabel = matched.parsed.dueDateLabel,
+            paymentRef = matched.parsed.paymentRef,
+            detectedAtMillis = System.currentTimeMillis(),
+            rawSnippet = matched.parsed.rawSummary,
+            isCommonBill = false,
+            sourceAppLabel = "Manual Paste"
+        )
+        processDiscomSmsEvent(
+            event = event,
+            flats = allFlats,
+            activeProperty = activeProperty,
+            allProperties = allProperties
+        ) { success ->
+            if (success) {
+                val unitLabel = "${matched.snapshot.unitPrefix} ${matched.snapshot.flatNumber}"
+                val statusWord = if (event.messageType == DiscomMessageType.PAYMENT_DONE) {
+                    "Bill PAID"
+                } else {
+                    "Bill ₹${event.amountInr} placed in Tenants (not in rent bill)"
+                }
+                onResult(true, "${event.discomName} $statusWord → $unitLabel (USC ${event.matchedUscNumber})")
+            } else {
+                onResult(false, "Failed to update Firestore for USC ${event.matchedUscNumber}")
+            }
+        }
+    }
+
+    fun updateElectricityBillPaidStatus(flat: FlatUnit, paid: Boolean) {
+        viewModelScope.launch {
+            repository.setElectricityBillPaidStatus(currentUserId, flat, paid)
+                .onSuccess {
+                    val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+                    emitToast(
+                        if (paid) "Electricity bill marked PAID for $unitLabel"
+                        else "Electricity bill marked UNPAID for $unitLabel"
+                    )
+                }
+                .onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Failed to update electricity bill status")
+                }
+        }
+    }
+
+    private val autoGeneratedCyclesInSession = mutableSetOf<String>()
+
     fun generateCycleBills(propertyId: String, newCycleMonth: String, occupiedFlats: List<FlatUnit>) {
         viewModelScope.launch {
             repository.generateCycleBills(currentUserId, propertyId, newCycleMonth, occupiedFlats)
                 .onSuccess { count ->
                     _showAllCycles.value = false
+                    autoGeneratedCyclesInSession.add("$propertyId|${newCycleMonth.trim().lowercase()}")
                     emitToast("Generated $newCycleMonth bills for $count occupied flats!")
                 }
                 .onFailure { err ->
                     emitToast(err.localizedMessage ?: "Failed to generate cycle bills")
                 }
+        }
+    }
+
+    fun updateAutoBillGenerationSchedule(
+        property: PropertyConfig,
+        automaticEnabled: Boolean,
+        scheduleDay: Int
+    ) {
+        val safeDay = scheduleDay.coerceIn(1, 31)
+        viewModelScope.launch {
+            repository.updatePropertyToggles(
+                userId = currentUserId,
+                propertyId = property.id,
+                autoDispatchEnabled = automaticEnabled,
+                autoDispatchDay = safeDay
+            ).onSuccess {
+                if (automaticEnabled) {
+                    emitToast("Automatic cycle bills scheduled for the ${formatOrdinalDay(safeDay)} of every month")
+                } else {
+                    emitToast("Switched cycle bill generation to Manual mode")
+                }
+            }.onFailure { err ->
+                emitToast(err.localizedMessage ?: "Failed to save bill generation schedule")
+            }
+        }
+    }
+
+    fun checkAndAutoGenerateCycleBillsIfDue(
+        property: PropertyConfig,
+        flats: List<FlatUnit>
+    ) {
+        if (property.id.isBlank() || !property.autoDispatchEnabled) return
+        val occupiedFlats = flats.filter {
+            it.propertyId == property.id && it.flatStatusEnum != FlatStatus.VACANT
+        }
+        val eval = AutoCycleBillScheduler.evaluate(property, occupiedFlats.size)
+        if (!eval.shouldGenerateNow) return
+
+        val cycleKey = "${property.id}|${eval.targetCycleMonth.lowercase()}"
+        if (!autoGeneratedCyclesInSession.add(cycleKey)) return
+
+        viewModelScope.launch {
+            repository.generateCycleBills(
+                userId = currentUserId,
+                propertyId = property.id,
+                newCycleMonth = eval.targetCycleMonth,
+                occupiedFlats = occupiedFlats
+            ).onSuccess { count ->
+                _showAllCycles.value = false
+                if (count > 0) {
+                    emitToast(
+                        "Auto-generated ${eval.targetCycleMonth} bills for $count occupied unit(s) (${formatOrdinalDay(eval.scheduleDay)} schedule)"
+                    )
+                }
+            }.onFailure {
+                autoGeneratedCyclesInSession.remove(cycleKey)
+            }
         }
     }
 

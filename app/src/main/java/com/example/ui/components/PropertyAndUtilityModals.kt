@@ -39,10 +39,12 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Warning
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -85,14 +87,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.runtime.rememberCoroutineScope
 import com.example.data.IndiaElectricityCatalog
 import com.example.data.RentLedgerRepository
-import com.example.data.TgspdclBillFetcher
-import com.example.data.TgspdclFetchResult
+import com.example.data.model.AccountVaultSummary
 import com.example.data.model.CommonBillTargetScope
 import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
 import com.example.data.model.UnitCategory
+import com.example.data.model.UserAccountProfile
 import com.example.notifications.RentDueCalculator
 import com.example.ui.theme.MintFixed
 import com.example.ui.theme.OnMintFixed
@@ -113,25 +115,13 @@ fun TsspdclBreakdownSheet(
     onDismiss: () -> Unit,
     property: PropertyConfig = PropertyConfig(),
     onChangeBoardClick: () -> Unit = {},
-    onOpenOfficialPortal: (String) -> Unit = {},
-    fetchedPrevReadingOverride: Long? = null,
-    fetchedCurrReadingOverride: Long? = null,
-    onFetchBillClick: ((consumerNo: String) -> Unit)? = null
+    onToggleElectricityPaid: ((Boolean) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var prevText by remember(flat.id) { mutableStateOf(flat.prevMeterReading.toString()) }
     var currText by remember(flat.id) { mutableStateOf(flat.currMeterReading.toString()) }
     var waterText by remember(flat.id) { mutableStateOf(flat.waterBillAmount.toString()) }
     var addToPending by remember { mutableStateOf(false) }
-
-    LaunchedEffect(fetchedPrevReadingOverride, fetchedCurrReadingOverride) {
-        if (fetchedPrevReadingOverride != null && fetchedPrevReadingOverride > 0L) {
-            prevText = fetchedPrevReadingOverride.toString()
-        }
-        if (fetchedCurrReadingOverride != null && fetchedCurrReadingOverride > 0L) {
-            currText = fetchedCurrReadingOverride.toString()
-        }
-    }
 
     val discom = remember(property.electricityBoardId, property.electricityState, property.address, property.name) {
         IndiaElectricityCatalog.resolveForProperty(property)
@@ -258,25 +248,38 @@ fun TsspdclBreakdownSheet(
                     InfoPairRow("${discom.consumerIdLabel}:", flat.uscNumber.ifBlank { "Not Set" })
                     InfoPairRow("State / Board:", "${discom.stateName} (${discom.shortName})")
                     InfoPairRow("Category / Tariff:", breakdown.tariffCategoryLabel)
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    if (onFetchBillClick != null) {
-                        onFetchBillClick(flat.uscNumber)
-                    } else {
-                        onOpenOfficialPortal(discom.portalUrl)
+                    if (flat.electricityPaymentDetail.isNotBlank()) {
+                        InfoPairRow("DISCOM Sync:", flat.electricityPaymentDetail)
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("open_official_discom_portal_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Fetch ${discom.shortName} Bill (Scan / BBPS / Portal)", style = MaterialTheme.typography.labelLarge)
+                    if (onToggleElectricityPaid != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Electricity Bill Status",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (flat.electricityBillPaid) "Paid (confirmed via DISCOM / owner)"
+                                    else "Unpaid — waiting for payment confirmation",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (flat.electricityBillPaid) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Switch(
+                                checked = flat.electricityBillPaid,
+                                onCheckedChange = { paid -> onToggleElectricityPaid(paid) },
+                                modifier = Modifier.testTag("meter_sheet_elec_paid_switch")
+                            )
+                        }
+                    }
+                }
             }
 
             // Editable meter readings & water charge
@@ -364,7 +367,10 @@ fun TsspdclBreakdownSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Net Electricity Bill:", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "Net Electricity Bill:",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                         Text(
                             text = formatInr(computedElec),
                             style = MaterialTheme.typography.titleLarge,
@@ -1039,10 +1045,22 @@ fun DispatchReceiptSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val activeDiscom = remember(property.electricityBoardId, property.electricityState, property.address, property.name) {
+                        IndiaElectricityCatalog.resolveForProperty(property)
+                    }
                     InfoPairRow("Cycle Month:", property.cycleMonth)
                     InfoPairRow("Delivery Status:", flat.billStatusDetail)
                     InfoPairRow("Rent:", formatInr(flat.monthlyRent))
-                    InfoPairRow("Electricity (${flat.unitsConsumed}U):", formatInr(flat.electricityBillAmount))
+                    InfoPairRow("Electricity (${activeDiscom.shortName} • ${flat.unitsConsumed}U):", formatInr(flat.electricityBillAmount))
+                    if (flat.currMeterReading > 0L || flat.prevMeterReading > 0L) {
+                        InfoPairRow(
+                            "Meter Reading (Prev → Curr):",
+                            "${flat.prevMeterReading} → ${flat.currMeterReading} (${flat.unitsConsumed} U)"
+                        )
+                    }
+                    if (flat.uscNumber.isNotBlank()) {
+                        InfoPairRow("${activeDiscom.consumerIdLabel}:", flat.uscNumber)
+                    }
                     if (flat.commonElectricityAmount > 0L) {
                         InfoPairRow("Common Current Bill:", formatInr(flat.commonElectricityAmount))
                     }
@@ -1225,9 +1243,9 @@ fun NotificationsSheet(
 
                     Text(
                         text = if (upiListenerEnabled) {
-                            "Notification listener is active. Incoming GPay, PhonePe, Paytm, Bank App, and Bank SMS alerts are matched by the Sender Name placed in each Tenant's form to auto-update Dashboard rent received."
+                            "Notification listener is active. Incoming GPay, PhonePe, Paytm, Bank alerts AND TGSPDCL / state DISCOM bill & payment-done messages are auto-matched by Tenant Sender Name & USC Number."
                         } else {
-                            "Grant Notification Access so RentLedger can read incoming GPay, PhonePe, Paytm, Bank App, or Bank SMS alerts, match the Sender Name from your Tenants form, and auto-update Dashboard rent received."
+                            "Grant Notification Access so RentLedger can automatically collect incoming UPI rent alerts AND TGSPDCL / state DISCOM electricity bill & payment-done messages matched by each tenant's USC number."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1452,10 +1470,44 @@ fun AccountSheet(
     userName: String?,
     onResetAllData: () -> Unit,
     onSignOut: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    userProfile: UserAccountProfile? = null,
+    authCreationTimestampMillis: Long? = null,
+    vaultSummary: AccountVaultSummary = AccountVaultSummary()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmReset by remember { mutableStateOf(false) }
+
+    val registeredMillis = remember(userProfile, authCreationTimestampMillis) {
+        val fromProfile = userProfile?.effectiveRegisteredAtMillis ?: 0L
+        when {
+            fromProfile > 0L -> fromProfile
+            authCreationTimestampMillis != null && authCreationTimestampMillis > 0L -> authCreationTimestampMillis
+            else -> 0L
+        }
+    }
+    val registeredDateLabel = remember(registeredMillis) {
+        if (registeredMillis > 0L) {
+            SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(registeredMillis))
+        } else {
+            "Today"
+        }
+    }
+    val lastLoginMillis = userProfile?.effectiveLastLoginAtMillis ?: 0L
+    val lastLoginLabel = remember(lastLoginMillis) {
+        if (lastLoginMillis > 0L) {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(lastLoginMillis))
+        } else {
+            "Active session"
+        }
+    }
+    val loginCount = (userProfile?.loginCount ?: 1L).coerceAtLeast(1L)
+    val resolvedEmail = userProfile?.email?.ifBlank { null }
+        ?: userEmail?.ifBlank { null }
+        ?: "Signed in with Google"
+    val resolvedName = userName?.takeIf { it.isNotBlank() }
+        ?: userProfile?.displayName?.takeIf { it.isNotBlank() }
+        ?: "Property Owner"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1465,6 +1517,7 @@ fun AccountSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1486,29 +1539,188 @@ fun AccountSheet(
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = userName?.takeIf { it.isNotBlank() } ?: "Property Owner",
+                        text = resolvedName,
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = userEmail ?: "Signed in with Google",
+                        text = resolvedEmail,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
                 }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MintFixed
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = "Synced to email account",
+                            tint = OnMintFixed,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Cloud Synced",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OnMintFixed
+                        )
+                    }
+                }
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_day_one_vault_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Text(
-                    text = "All ledgers, tenant records, past lease archives, expenses, and DISCOM preferences are securely synced to your private Cloud Firestore account.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Day-1 Cloud Account Vault",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "Sign-in #$loginCount",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Registered (Day 1)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = registeredDateLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("account_registered_date_text")
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Last Login",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = lastLoginLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    Text(
+                        text = "All-Time Saved Records (${vaultSummary.totalRecordsCount} total)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VaultMetricChip(
+                            label = "Properties",
+                            count = vaultSummary.propertiesCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultMetricChip(
+                            label = "Units",
+                            count = vaultSummary.unitsCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultMetricChip(
+                            label = "Payments",
+                            count = vaultSummary.cashFlowsCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VaultMetricChip(
+                            label = "Expenses",
+                            count = vaultSummary.expensesCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultMetricChip(
+                            label = "Bills",
+                            count = vaultSummary.monthlyBillsCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultMetricChip(
+                            label = "Past Tenants",
+                            count = vaultSummary.pastTenantsCount,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text(
+                        text = "Every property, tenant, payment, expense, maintenance log, and monthly bill since Day 1 is stored under your email ID and restored automatically whenever you sign in.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (!confirmReset) {
@@ -1584,6 +1796,38 @@ fun AccountSheet(
     }
 }
 
+@Composable
+private fun VaultMetricChip(
+    label: String,
+    count: Int,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CommonCurrentBillSheet(
@@ -1597,18 +1841,13 @@ fun CommonCurrentBillSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
     onChangeBoardClick: () -> Unit = {},
-    onOpenOfficialPortal: (String) -> Unit = {},
     onApplyWithCommonMeterNo: ((Long, Boolean, Boolean, Boolean, String) -> Unit)? = null,
-    onApplyWithScope: ((Long, Boolean, Boolean, Boolean, String, CommonBillTargetScope) -> Unit)? = null,
-    fetchedAmountOverride: Long? = null,
-    fetchedMeterNoOverride: String? = null,
-    onFetchBillClick: ((consumerNo: String) -> Unit)? = null,
-    onOpenUrlWithCopy: ((url: String, label: String, consumerNoToCopy: String) -> Unit)? = null,
-    tgspdclFetcher: suspend (String) -> TgspdclFetchResult = TgspdclBillFetcher::fetchCommonBillByUsc
+    onApplyWithScope: ((Long, Boolean, Boolean, Boolean, String, CommonBillTargetScope) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val coroutineScope = rememberCoroutineScope()
-    val discom = remember { IndiaElectricityCatalog.resolveForCommonCurrentBill() }
+    val discom = remember(property.electricityBoardId, property.electricityState, property.address, property.name) {
+        IndiaElectricityCatalog.resolveForProperty(property)
+    }
     val occupiedFlats = remember(flats) {
         flats.filter { it.flatStatusEnum != FlatStatus.VACANT }
     }
@@ -1647,18 +1886,6 @@ fun CommonCurrentBillSheet(
     }
     var addToPending by remember { mutableStateOf(true) }
     var alsoLogExpense by remember { mutableStateOf(false) }
-    var isFetchingTgspdcl by remember { mutableStateOf(false) }
-    var tgspdclResult by remember(property.id) { mutableStateOf<TgspdclFetchResult?>(null) }
-
-    LaunchedEffect(fetchedAmountOverride, fetchedMeterNoOverride) {
-        if (fetchedAmountOverride != null && fetchedAmountOverride > 0L) {
-            splitEqually = true
-            amountText = fetchedAmountOverride.toString()
-        }
-        if (!fetchedMeterNoOverride.isNullOrBlank()) {
-            commonMeterNo = fetchedMeterNoOverride
-        }
-    }
 
     val amountVal = amountText.toLongOrNull() ?: 0L
     val perFlatShare = remember(amountVal, targetFlats.size, splitEqually) {
@@ -1671,15 +1898,6 @@ fun CommonCurrentBillSheet(
     val totalBilled = perFlatShare * targetFlats.size
     val hasExistingCommonBill = property.commonCurrentBillTotal > 0L ||
         targetFlats.any { it.commonElectricityAmount > 0L }
-
-    fun openTgspdclLink(url: String, label: String) {
-        val cleanUsc = TgspdclBillFetcher.sanitizeUscNumber(commonMeterNo)
-        if (onOpenUrlWithCopy != null) {
-            onOpenUrlWithCopy(url, label, cleanUsc)
-        } else {
-            onOpenOfficialPortal(url)
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1735,7 +1953,7 @@ fun CommonCurrentBillSheet(
                 }
             }
 
-            // Dedicated TGSPDCL Official Board Strip for Common Current Bill
+            // Active Electricity Board Reference Strip (Manual Entry Only)
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MintFixed.copy(alpha = 0.42f),
@@ -1758,313 +1976,61 @@ fun CommonCurrentBillSheet(
                             color = OnMintFixed
                         )
                         Text(
-                            text = "Fetch common meter bill from TGSPDCL by ${discom.consumerIdLabel}",
+                            text = "Manual common meter bill entry & tenant split",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
                     OutlinedButton(
-                        onClick = {
-                            openTgspdclLink(
-                                TgspdclBillFetcher.TGSPDCL_BILLING_INFO_URL,
-                                "TGSPDCL Official Portal"
-                            )
-                        },
+                        onClick = onChangeBoardClick,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("common_bill_tgspdcl_portal_button")
+                        modifier = Modifier.testTag("common_bill_change_board_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open TGSPDCL portal",
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("TGSPDCL", style = MaterialTheme.typography.labelSmall)
+                        Text("Change", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
-            // TGSPDCL USC Number Input + Live Fetch Action
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = commonMeterNo,
-                    onValueChange = {
-                        commonMeterNo = it.filter { ch -> ch.isDigit() || ch == '-' || ch == ' ' }.take(20)
-                        if (tgspdclResult is TgspdclFetchResult.ValidationError) {
-                            tgspdclResult = null
-                        }
-                    },
-                    label = { Text("TGSPDCL Common ${discom.consumerIdLabel}") },
-                    placeholder = { Text("e.g. 104829104") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("common_meter_consumer_input")
-                )
-                Button(
-                    onClick = {
-                        if (!isFetchingTgspdcl) {
-                            isFetchingTgspdcl = true
-                            tgspdclResult = null
-                            coroutineScope.launch {
-                                val res = tgspdclFetcher(commonMeterNo)
-                                isFetchingTgspdcl = false
-                                tgspdclResult = res
-                                if (res is TgspdclFetchResult.Success) {
-                                    commonMeterNo = res.bill.uscNumber
-                                    splitEqually = true
-                                    amountText = res.bill.billAmountInr.toString()
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isFetchingTgspdcl,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .height(54.dp)
-                        .testTag("common_bill_open_portal_button")
-                ) {
-                    if (isFetchingTgspdcl) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Fetching…", style = MaterialTheme.typography.labelMedium)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = "Fetch TGSPDCL bill",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Fetch TGSPDCL", style = MaterialTheme.typography.labelMedium)
+            // Optional Common Meter / Consumer Number Reference
+            val isPrefix111138003 = com.example.notifications.DiscomSmsMatcher.isCommonBillUsc(commonMeterNo)
+            OutlinedTextField(
+                value = commonMeterNo,
+                onValueChange = { raw ->
+                    val cleaned = raw.filter { ch -> ch.isDigit() || ch == '-' || ch == ' ' }.take(20)
+                    commonMeterNo = cleaned
+                    if (com.example.notifications.DiscomSmsMatcher.isCommonBillUsc(cleaned)) {
+                        selectedScope = CommonBillTargetScope.RESIDENTIAL
                     }
-                }
-            }
+                },
+                label = { Text("Common Meter / ${discom.consumerIdLabel} (e.g. 111138003...)") },
+                placeholder = { Text("e.g. 111138003456") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("common_meter_consumer_input")
+            )
 
-            // Inline TGSPDCL Live Fetch Status / Fallback Card
-            if (isFetchingTgspdcl) {
+            if (isPrefix111138003) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MintFixed.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("common_bill_tgspdcl_loading")
+                        .testTag("common_bill_111138003_residential_badge")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = "Connecting to TGSPDCL for USC #${TgspdclBillFetcher.sanitizeUscNumber(commonMeterNo)}…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                when (val result = tgspdclResult) {
-                    is TgspdclFetchResult.Success -> {
-                        val bill = result.bill
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MintFixed.copy(alpha = 0.58f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("common_bill_tgspdcl_success")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = OnMintFixed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Fetched from ${bill.sourceLabel}: ${formatInr(bill.billAmountInr)}",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = OnMintFixed
-                                    )
-                                }
-                                val details = buildList {
-                                    add("USC #${bill.uscNumber}")
-                                    if (bill.consumerName.isNotBlank()) add(bill.consumerName)
-                                    if (bill.unitsConsumed > 0L) add("${bill.unitsConsumed} Units")
-                                    if (bill.billMonth.isNotBlank()) add(bill.billMonth)
-                                    if (bill.dueDate.isNotBlank()) add("Due ${bill.dueDate}")
-                                }.joinToString(" • ")
-                                Text(
-                                    text = details,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OnMintFixed
-                                )
-                                Text(
-                                    text = "Auto-filled total bill & split equally across ${targetFlats.size.coerceAtLeast(1)} ${selectedScope.unitWordPlural}.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                    }
-
-                    is TgspdclFetchResult.PortalGateOrBlocked -> {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = PeachTertiaryFixed,
-                            border = BorderStroke(1.dp, OnPeachTertiaryFixed.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("common_bill_tgspdcl_blocked")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Warning,
-                                        contentDescription = null,
-                                        tint = OnPeachTertiaryFixed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = if (result.httpCode != null) {
-                                                "TGSPDCL Direct Fetch Notice (HTTP ${result.httpCode})"
-                                            } else {
-                                                "TGSPDCL Verification Required"
-                                            },
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = OnPeachTertiaryFixed
-                                        )
-                                        Text(
-                                            text = result.message,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = OnPeachTertiaryFixed
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            openTgspdclLink(
-                                                result.billDeskUrl,
-                                                "TGSPDCL BillDesk Quick Pay"
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                            .testTag("common_bill_tgspdcl_billdesk_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("BillDesk Pay", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    if (onFetchBillClick != null) {
-                                        Button(
-                                            onClick = { onFetchBillClick(commonMeterNo) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                                .testTag("common_bill_tgspdcl_scan_button")
-                                        ) {
-                                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Scan / Calc", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    is TgspdclFetchResult.ValidationError -> {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("common_bill_tgspdcl_error")
-                        ) {
-                            Text(
-                                text = result.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    null -> {
-                        if (onFetchBillClick != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        openTgspdclLink(
-                                            TgspdclBillFetcher.TGSPDCL_BILLDESK_URL,
-                                            "TGSPDCL BillDesk Quick Pay"
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .testTag("common_bill_tgspdcl_billdesk_quick")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("TGSPDCL BillDesk", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                                }
-                                OutlinedButton(
-                                    onClick = { onFetchBillClick(commonMeterNo) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .testTag("common_bill_tgspdcl_scan_quick")
-                                ) {
-                                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Scan TGSPDCL Bill", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = "USC starting with 111138003 detected — included in Residential flats only.",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = OnMintFixed,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
                 }
             }
 
             Text(
-                text = "Add corridor, lift, gate & water motor electricity charges fetched from TGSPDCL directly to occupied tenants' monthly bills.",
+                text = "Common bills starting with 111138003 are auto-fetched from Messages and split to Residential flats only.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2099,7 +2065,9 @@ fun CommonCurrentBillSheet(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedScope = scope }
+                                .clickable(enabled = !isPrefix111138003 || scope == CommonBillTargetScope.RESIDENTIAL) {
+                                    selectedScope = scope
+                                }
                                 .testTag(tag)
                         ) {
                             Column(

@@ -67,23 +67,6 @@ sealed interface ReceiptScanUiState {
     data class Error(val message: String) : ReceiptScanUiState
 }
 
-data class ExtractedElectricityBillData(
-    val billAmountInr: Long,
-    val unitsConsumed: Long,
-    val prevReading: Long,
-    val currReading: Long,
-    val consumerNumber: String,
-    val boardName: String,
-    val summaryNote: String
-)
-
-sealed interface ElectricityBillScanUiState {
-    data object Idle : ElectricityBillScanUiState
-    data object Scanning : ElectricityBillScanUiState
-    data class Success(val result: ExtractedElectricityBillData) : ElectricityBillScanUiState
-    data class Error(val message: String) : ElectricityBillScanUiState
-}
-
 class RentLedgerAiViewModel : ViewModel() {
 
     private val receiptSchema = Schema.obj(
@@ -254,37 +237,6 @@ class RentLedgerAiViewModel : ViewModel() {
         )
     }
 
-    private val electricityBillSchema = Schema.obj(
-        properties = mapOf(
-            "billAmountInr" to Schema.integer(description = "Total electricity bill payable amount in whole Indian Rupees (INR), 0 if unreadable"),
-            "unitsConsumed" to Schema.integer(description = "Total electricity units (kWh) billed, 0 if not visible"),
-            "prevReading" to Schema.integer(description = "Previous meter reading number if visible, else 0"),
-            "currReading" to Schema.integer(description = "Present / current meter reading number if visible, else 0"),
-            "consumerNumber" to Schema.string(description = "Consumer No, CA Number, USC Number, Account ID, RR No, K Number, or IVRS No printed on the bill"),
-            "boardName" to Schema.string(description = "Indian electricity board or DISCOM name printed on the bill (e.g. BESCOM, MSEDCL, TGSPDCL, TANGEDCO, BSES, UPPCL)"),
-            "summaryNote" to Schema.string(description = "Brief 1-sentence summary of the extracted electricity bill")
-        ),
-        optionalProperties = listOf("unitsConsumed", "prevReading", "currReading", "consumerNumber", "boardName", "summaryNote")
-    )
-
-    private val electricityBillScannerModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = MODEL_NAME,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = electricityBillSchema
-                temperature = 0.1f
-            },
-            systemInstruction = content {
-                text(
-                    "You are an Indian electricity bill extraction assistant supporting all 28 Indian States and 8 Union Territories. " +
-                        "Extract exact payable amount in INR, consumer/CA/USC/K/RR number, units consumed, and meter readings from paper bills, SMS screenshots, or UPI/BBPS bill previews. " +
-                        "Never fabricate numbers; return 0 or empty string for fields not visible in the image."
-                )
-            }
-        )
-    }
-
     private val _assistantState = MutableStateFlow<AiAssistantUiState>(AiAssistantUiState.Idle)
     val assistantState: StateFlow<AiAssistantUiState> = _assistantState.asStateFlow()
 
@@ -294,12 +246,8 @@ class RentLedgerAiViewModel : ViewModel() {
     private val _receiptScanState = MutableStateFlow<ReceiptScanUiState>(ReceiptScanUiState.Idle)
     val receiptScanState: StateFlow<ReceiptScanUiState> = _receiptScanState.asStateFlow()
 
-    private val _electricityBillScanState = MutableStateFlow<ElectricityBillScanUiState>(ElectricityBillScanUiState.Idle)
-    val electricityBillScanState: StateFlow<ElectricityBillScanUiState> = _electricityBillScanState.asStateFlow()
-
     private var assistantJob: Job? = null
     private var scanJob: Job? = null
-    private var electricityScanJob: Job? = null
     private var lastSubmittedPrompt: String = ""
 
     fun scanReceiptBitmap(bitmap: Bitmap) {
@@ -372,75 +320,6 @@ class RentLedgerAiViewModel : ViewModel() {
     fun clearReceiptScanState() {
         scanJob?.cancel()
         _receiptScanState.value = ReceiptScanUiState.Idle
-    }
-
-    fun scanElectricityBillBitmap(bitmap: Bitmap, discom: ElectricityDiscom) {
-        electricityScanJob?.cancel()
-        electricityScanJob = viewModelScope.launch {
-            _electricityBillScanState.value = ElectricityBillScanUiState.Scanning
-            try {
-                val boundedBitmap = downscaleBitmapForAi(bitmap, maxDim = 1280)
-                val response = withTimeout(AI_TIMEOUT_MS) {
-                    electricityBillScannerModel.generateContent(
-                        content {
-                            image(boundedBitmap)
-                            text(
-                                "Extract the payable electricity bill amount (INR), units consumed (kWh), " +
-                                    "previous reading, present reading, ${discom.consumerIdLabel} / consumer number, " +
-                                    "and electricity board name from this Indian electricity bill image " +
-                                    "(expected board: ${discom.shortName}, ${discom.stateName})."
-                            )
-                        }
-                    )
-                }
-                val jsonString = response.text
-                if (jsonString.isNullOrBlank()) {
-                    _electricityBillScanState.value = ElectricityBillScanUiState.Error(
-                        "Could not read bill details from this image. Try a clearer photo or enter meter readings."
-                    )
-                    return@launch
-                }
-
-                val json = JSONObject(jsonString)
-                val amount = json.optLong("billAmountInr", 0L).coerceAtLeast(0L)
-                val units = json.optLong("unitsConsumed", 0L).coerceAtLeast(0L)
-                val prev = json.optLong("prevReading", 0L).coerceAtLeast(0L)
-                val curr = json.optLong("currReading", 0L).coerceAtLeast(0L)
-                val consumerNo = json.optString("consumerNumber", "").trim().take(40)
-                val board = json.optString("boardName", "").trim().ifBlank { discom.shortName }
-                val note = json.optString("summaryNote", "").trim()
-                    .ifBlank { "Extracted electricity bill details for $board." }
-
-                _electricityBillScanState.value = ElectricityBillScanUiState.Success(
-                    ExtractedElectricityBillData(
-                        billAmountInr = amount,
-                        unitsConsumed = units,
-                        prevReading = prev,
-                        currReading = curr,
-                        consumerNumber = consumerNo,
-                        boardName = board,
-                        summaryNote = note
-                    )
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Electricity bill scan timed out", e)
-                _electricityBillScanState.value = ElectricityBillScanUiState.Error(
-                    "Bill scan timed out. Please retry or use the in-app meter tariff calculator."
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Electricity bill scan failed", e)
-                _electricityBillScanState.value = ElectricityBillScanUiState.Error(
-                    formatAiErrorMessage(e, "Failed to scan electricity bill image.")
-                )
-            }
-        }
-    }
-
-    fun clearElectricityBillScanState() {
-        electricityScanJob?.cancel()
-        _electricityBillScanState.value = ElectricityBillScanUiState.Idle
     }
 
     fun askAssistant(

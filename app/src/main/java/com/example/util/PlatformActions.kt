@@ -20,26 +20,9 @@ import com.example.data.model.FlatUnit
 import com.example.data.model.PropertyConfig
 import com.example.ui.RentLedgerDashboardData
 import com.example.ui.components.formatInr
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
-
-enum class PortalAccessStatus {
-    CHECKING,
-    REACHABLE,
-    BLOCKED_403,
-    UNREACHABLE
-}
-
-data class PortalCheckResult(
-    val status: PortalAccessStatus,
-    val httpCode: Int? = null,
-    val message: String = ""
-)
 
 object PlatformActions {
 
@@ -125,81 +108,16 @@ object PlatformActions {
         }
     }
 
-    /**
-     * Classifies an HTTP status code returned by a state electricity portal.
-     */
-    fun classifyPortalHttpCode(code: Int): PortalCheckResult = when (code) {
-        in 200..399 -> PortalCheckResult(
-            status = PortalAccessStatus.REACHABLE,
-            httpCode = code,
-            message = "Official portal is reachable on this network."
-        )
-        401, 403, 406 -> PortalCheckResult(
-            status = PortalAccessStatus.BLOCKED_403,
-            httpCode = code,
-            message = "State board portal returned HTTP $code Forbidden (geo-block or firewall on this network). Use Scan Bill Photo, Meter Calculator, or All-India BBPS below instead."
-        )
-        else -> PortalCheckResult(
-            status = PortalAccessStatus.UNREACHABLE,
-            httpCode = code,
-            message = "Official portal returned HTTP $code. Use Scan Bill Photo, Meter Calculator, or All-India BBPS below."
-        )
-    }
-
-    /**
-     * Performs a lightweight reachability check with standard mobile browser headers so the app
-     * detects HTTP 403 Forbidden / geo-blocked Indian DISCOM portals before dumping users into a broken error page.
-     */
-    suspend fun checkPortalReachability(url: String): PortalCheckResult = withContext(Dispatchers.IO) {
-        if (url.isBlank()) {
-            return@withContext PortalCheckResult(
-                status = PortalAccessStatus.UNREACHABLE,
-                message = "No portal URL configured."
-            )
-        }
-        var connection: HttpURLConnection? = null
-        try {
-            val target = URL(url)
-            connection = (target.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-                )
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
-            }
-            val code = connection.responseCode
-            classifyPortalHttpCode(code)
-        } catch (_: Exception) {
-            PortalCheckResult(
-                status = PortalAccessStatus.UNREACHABLE,
-                httpCode = null,
-                message = "Could not reach the state board server directly on this network. Use Scan Bill Photo, Meter Calculator, or All-India BBPS below."
-            )
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
     fun buildBillMessageText(
         property: PropertyConfig,
         flat: FlatUnit
     ): String = buildString {
-        val discom = IndiaElectricityCatalog.resolveForProperty(property)
         appendLine("Dear ${flat.tenantName.ifBlank { "Resident" }},")
         appendLine("Your rent bill for ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} (${property.name}) for ${property.cycleMonth} is ready.")
         appendLine()
         appendLine("• Monthly Rent: ${formatInr(flat.monthlyRent)}")
-        if (flat.electricityBillAmount > 0L) {
-            val idPart = if (flat.uscNumber.isNotBlank()) "${discom.consumerIdLabel} ${flat.uscNumber}, " else ""
-            appendLine("• Electricity (${discom.shortName} ${idPart}${flat.unitsConsumed} units): ${formatInr(flat.electricityBillAmount)}")
-        }
-        if (flat.commonElectricityAmount > 0L) {
-            appendLine("• Common Current Bill: ${formatInr(flat.commonElectricityAmount)}")
+        if (flat.effectiveCommonElectricityForBill > 0L) {
+            appendLine("• Common Current Bill: ${formatInr(flat.effectiveCommonElectricityForBill)}")
         }
         if (flat.waterBillAmount > 0L) {
             appendLine("• Water Charges: ${formatInr(flat.waterBillAmount)}")
@@ -208,10 +126,6 @@ object PlatformActions {
             appendLine("• Current Balance Due: ${formatInr(flat.pendingAmount)}")
         }
         appendLine("• Total Cycle Bill: ${formatInr(flat.totalPayableBill)}")
-        if (property.slabAlertEnabled && flat.unitsConsumed > property.unitAlertThreshold) {
-            appendLine()
-            appendLine("⚠️ High Usage Advisory: ${flat.unitsConsumed} units recorded (exceeds ${property.unitAlertThreshold}U normal slab threshold). Slab 4 rate applied.")
-        }
         val upiId = property.upiId.trim()
         if (upiId.isNotBlank()) {
             val payAmt = if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill
@@ -313,7 +227,10 @@ object PlatformActions {
             appendLine("=====================================")
             pendingFlats.forEach { flat ->
                 appendLine("${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} | ${flat.tenantName} (${flat.tenantPhone})")
-                appendLine("  Payable: ${formatInr(if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill)} | ${discom.consumerIdLabel} ${flat.uscNumber} (${flat.unitsConsumed}U)")
+                val rdgPart = if (flat.currMeterReading > 0L || flat.prevMeterReading > 0L) {
+                    " | Meter ${flat.prevMeterReading}→${flat.currMeterReading}"
+                } else ""
+                appendLine("  Payable: ${formatInr(if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill)} | ${discom.consumerIdLabel} ${flat.uscNumber} (${flat.unitsConsumed}U)$rdgPart")
             }
         }
         try {

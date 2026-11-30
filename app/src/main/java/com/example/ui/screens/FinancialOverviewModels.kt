@@ -9,6 +9,7 @@ import java.util.Date
 import java.util.Locale
 
 enum class FinancialOverviewPeriod(val label: String, val monthsCount: Int?) {
+    CURRENT_MONTH("1M", 1),
     THREE_MONTHS("3M", 3),
     SIX_MONTHS("6M", 6),
     ALL_MONTHS("All", null)
@@ -44,21 +45,39 @@ data class FinancialOverviewSnapshot(
 
 object FinancialOverviewAggregator {
 
-    private val FULL_MONTH_FORMAT = SimpleDateFormat("MMM yyyy", Locale.ENGLISH)
-    private val SHORT_MONTH_FORMAT = SimpleDateFormat("MMM", Locale.ENGLISH)
+    private val MONTH_PATTERNS = listOf("MMM yyyy", "MMMM yyyy", "yyyy-MM")
+
+    private fun formatFullMonth(millis: Long): String =
+        SimpleDateFormat("MMM yyyy", Locale.ENGLISH).format(Date(millis))
+
+    private fun formatShortMonth(millis: Long): String =
+        SimpleDateFormat("MMM", Locale.ENGLISH).format(Date(millis))
 
     fun parseMonthMillis(monthLabel: String): Long? {
-        if (monthLabel.isBlank()) return null
-        return try {
-            FULL_MONTH_FORMAT.parse(monthLabel.trim())?.time
-        } catch (_: Exception) {
-            null
+        val cleaned = monthLabel.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isBlank()) return null
+        for (pattern in MONTH_PATTERNS) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.ENGLISH).apply { isLenient = false }
+                val parsed = parser.parse(cleaned)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+                // Try next supported month format
+            }
         }
+        return null
+    }
+
+    fun normalizeMonthLabel(monthLabel: String): String {
+        val cleaned = monthLabel.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isBlank()) return ""
+        val millis = parseMonthMillis(cleaned) ?: return cleaned
+        return formatFullMonth(millis)
     }
 
     fun shortMonthLabel(monthLabel: String): String {
-        val parsed = parseMonthMillis(monthLabel) ?: return monthLabel.take(3)
-        return SHORT_MONTH_FORMAT.format(Date(parsed))
+        val parsed = parseMonthMillis(monthLabel) ?: return monthLabel.trim().take(3)
+        return formatShortMonth(parsed)
     }
 
     fun formatCompactInrAxis(value: Double): String {
@@ -86,66 +105,81 @@ object FinancialOverviewAggregator {
         allCashFlows: List<CashFlowEntry>,
         activeCycleMonth: String,
         activeCycleCollectedRent: Long,
-        period: FinancialOverviewPeriod
+        period: FinancialOverviewPeriod,
+        activeCycleExpenses: Long? = null
     ): FinancialOverviewSnapshot {
-        val anchorMillis = parseMonthMillis(activeCycleMonth) ?: System.currentTimeMillis()
+        val normalizedActiveCycle = normalizeMonthLabel(activeCycleMonth)
+        val anchorMillis = parseMonthMillis(normalizedActiveCycle) ?: System.currentTimeMillis()
+        val anchorMonthLabel = normalizedActiveCycle.ifBlank { formatFullMonth(anchorMillis) }
 
-        // Group inflows by cycleMonth (falling back to activeCycleMonth or sortOrderMillis)
+        // Group inflows by normalized cycleMonth (falling back to activeCycleMonth to match Dashboard)
         val incomeByMonth = linkedMapOf<String, Long>()
         allCashFlows.filter { it.inflow && it.amount > 0L }.forEach { cf ->
-            val key = resolveCycleKey(cf.cycleMonth, cf.sortOrderMillis, activeCycleMonth)
-            incomeByMonth[key] = (incomeByMonth[key] ?: 0L) + cf.amount
-        }
-
-        // Ensure active cycle reflects collected rent even if initial flats were saved directly
-        if (activeCycleMonth.isNotBlank() && activeCycleCollectedRent > 0L) {
-            val currentRecorded = incomeByMonth[activeCycleMonth] ?: 0L
-            if (activeCycleCollectedRent > currentRecorded) {
-                incomeByMonth[activeCycleMonth] = activeCycleCollectedRent
+            val key = resolveCycleKey(cf.cycleMonth, cf.sortOrderMillis, anchorMonthLabel)
+            if (key.isNotBlank()) {
+                incomeByMonth[key] = (incomeByMonth[key] ?: 0L) + cf.amount
             }
         }
 
-        // Group expenses by cycleMonth
+        // Always sync the active cycle month with Dashboard's reconciled collected rent
+        // so Overview never overcounts stale/vacated inflows or undercounts settled flat rent.
+        if (anchorMonthLabel.isNotBlank()) {
+            incomeByMonth[anchorMonthLabel] = activeCycleCollectedRent.coerceAtLeast(0L)
+        }
+
+        // Group expenses by normalized cycleMonth
         val expensesByMonth = linkedMapOf<String, Long>()
         allExpenses.forEach { exp ->
-            val key = resolveCycleKey(exp.cycleMonth, exp.sortOrderMillis, activeCycleMonth)
-            expensesByMonth[key] = (expensesByMonth[key] ?: 0L) + exp.amount
+            val key = resolveCycleKey(exp.cycleMonth, exp.sortOrderMillis, anchorMonthLabel)
+            if (key.isNotBlank()) {
+                expensesByMonth[key] = (expensesByMonth[key] ?: 0L) + exp.amount
+            }
+        }
+
+        // Keep active cycle expenses aligned with Dashboard when provided
+        if (activeCycleExpenses != null && anchorMonthLabel.isNotBlank()) {
+            expensesByMonth[anchorMonthLabel] = activeCycleExpenses.coerceAtLeast(0L)
         }
 
         val monthCount = period.monthsCount
-        val orderedMonths: List<String> = if (monthCount != null) {
-            val cal = Calendar.getInstance().apply {
-                timeInMillis = anchorMillis
-                set(Calendar.DAY_OF_MONTH, 1)
-                add(Calendar.MONTH, -(monthCount - 1))
-            }
-            buildList {
-                repeat(monthCount) {
-                    add(FULL_MONTH_FORMAT.format(cal.time))
-                    cal.add(Calendar.MONTH, 1)
-                }
-            }
-        } else {
-            val allKeys = (incomeByMonth.keys + expensesByMonth.keys + listOf(activeCycleMonth))
-                .filter { it.isNotBlank() }
-                .distinct()
-                .sortedBy { parseMonthMillis(it) ?: Long.MAX_VALUE }
-            if (allKeys.size >= 3) {
-                allKeys
-            } else {
-                // Ensure at least 3 months on axis for readability
+        val orderedMonths: List<String> = when {
+            monthCount == 1 -> listOf(anchorMonthLabel)
+            monthCount != null -> {
                 val cal = Calendar.getInstance().apply {
                     timeInMillis = anchorMillis
                     set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, -2)
+                    add(Calendar.MONTH, -(monthCount - 1))
                 }
-                val defaults = buildList {
-                    repeat(3) {
-                        add(FULL_MONTH_FORMAT.format(cal.time))
+                buildList {
+                    repeat(monthCount) { idx ->
+                        val formatted = formatFullMonth(cal.timeInMillis)
+                        add(if (idx == monthCount - 1 && anchorMonthLabel.isNotBlank()) anchorMonthLabel else formatted)
                         cal.add(Calendar.MONTH, 1)
                     }
+                }.distinct()
+            }
+            else -> {
+                val allKeys = (incomeByMonth.keys + expensesByMonth.keys + listOf(anchorMonthLabel))
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sortedBy { parseMonthMillis(it) ?: Long.MAX_VALUE }
+                if (allKeys.size >= 3) {
+                    allKeys
+                } else {
+                    // Ensure at least 3 months on axis for readability
+                    val cal = Calendar.getInstance().apply {
+                        timeInMillis = anchorMillis
+                        set(Calendar.DAY_OF_MONTH, 1)
+                        add(Calendar.MONTH, -2)
+                    }
+                    val defaults = buildList {
+                        repeat(3) {
+                            add(formatFullMonth(cal.timeInMillis))
+                            cal.add(Calendar.MONTH, 1)
+                        }
+                    }
+                    (defaults + allKeys).distinct().sortedBy { parseMonthMillis(it) ?: Long.MAX_VALUE }
                 }
-                (defaults + allKeys).distinct().sortedBy { parseMonthMillis(it) ?: Long.MAX_VALUE }
             }
         }
 
@@ -160,7 +194,7 @@ object FinancialOverviewAggregator {
 
         val includedSet = orderedMonths.toSet()
         val scopedExpenses = allExpenses.filter { exp ->
-            resolveCycleKey(exp.cycleMonth, exp.sortOrderMillis, activeCycleMonth) in includedSet
+            resolveCycleKey(exp.cycleMonth, exp.sortOrderMillis, anchorMonthLabel) in includedSet
         }
 
         val totalIncome = points.sumOf { it.rentalIncome }
@@ -193,8 +227,9 @@ object FinancialOverviewAggregator {
         sortOrderMillis: Long,
         fallbackCycle: String
     ): String {
-        if (cycleMonth.isNotBlank()) return cycleMonth.trim()
-        if (sortOrderMillis > 0L) return FULL_MONTH_FORMAT.format(Date(sortOrderMillis))
-        return fallbackCycle
+        if (cycleMonth.isNotBlank()) return normalizeMonthLabel(cycleMonth)
+        if (fallbackCycle.isNotBlank()) return normalizeMonthLabel(fallbackCycle)
+        if (sortOrderMillis > 0L) return formatFullMonth(sortOrderMillis)
+        return ""
     }
 }

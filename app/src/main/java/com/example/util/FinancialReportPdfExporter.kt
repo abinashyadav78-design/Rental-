@@ -406,6 +406,7 @@ object FinancialReportPdfExporter {
         val generatedDateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
             .format(Date(generatedAtMillis))
         val scopeLabel = when (period) {
+            FinancialOverviewPeriod.CURRENT_MONTH -> "Active Cycle (${data.activeProperty.cycleMonth})"
             FinancialOverviewPeriod.THREE_MONTHS -> "Last 3 Months"
             FinancialOverviewPeriod.SIX_MONTHS -> "Last 6 Months"
             FinancialOverviewPeriod.ALL_MONTHS -> "All Recorded Cycles"

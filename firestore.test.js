@@ -842,3 +842,176 @@ test("Tenant WhatsApp settings, whatsappAutomationConfig, monthlyBills, and serv
     aliceDb.collection("whatsappMessageIndex").doc("wamid_123").get()
   );
 });
+
+test("UserAccountProfile (/users/{userId}): Day-1 create, repeat login update, immutability, isolation, and delete denial", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const dayOne = new Date(Date.now() - 86400000);
+  const dayOneMillis = dayOne.getTime();
+  const secondLogin = new Date(Date.now() - 1000);
+  const secondLoginMillis = secondLogin.getTime();
+
+  const validProfile = {
+    userId: ALICE_UID,
+    email: "alice@example.com",
+    displayName: "Alice Owner",
+    photoUrl: "",
+    registeredAtMillis: dayOneMillis,
+    lastLoginAtMillis: dayOneMillis,
+    loginCount: 1,
+    registeredAt: dayOne,
+    lastLoginAt: dayOne,
+    createdAt: dayOne,
+    updatedAt: dayOne,
+  };
+
+  // Unauthenticated read/write denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validProfile));
+
+  // Listing /users collection strictly denied
+  await assertFails(aliceDb.collection("users").get());
+
+  // Cross-user create denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).set(validProfile));
+
+  // Owner Day-1 create succeeds
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile));
+
+  // Owner get succeeds; cross-user get denied
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+
+  // Repeat login update succeeds while preserving Day-1 registration fields
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      email: "alice@example.com",
+      displayName: "Alice Owner Updated",
+      photoUrl: "https://example.com/photo.jpg",
+      lastLoginAtMillis: secondLoginMillis,
+      loginCount: 2,
+      lastLoginAt: secondLogin,
+      updatedAt: secondLogin,
+    })
+  );
+
+  // Reject tampering with immutable Day-1 registeredAtMillis
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      registeredAtMillis: Date.now(),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject tampering with immutable Day-1 registeredAt
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      registeredAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject tampering with immutable createdAt
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject decreasing loginCount
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      loginCount: 1,
+      lastLoginAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Client delete is strictly prohibited so Day-1 registration record is never wiped
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).delete());
+});
+
+test("FlatUnit DISCOM electricity bill & payment-done SMS status fields", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  const flatRef = aliceDb.collection("users").doc(ALICE_UID).collection("flats").doc("flat_discom_1");
+  await assertSucceeds(
+    flatRef.set({
+      userId: ALICE_UID,
+      propertyId: "prop_rk_1",
+      flatNumber: "101",
+      unitSubtitle: "2BHK",
+      tenantName: "Suresh Rao",
+      tenantPhone: "+919876543210",
+      status: "PENDING",
+      monthlyRent: 12000,
+      advanceAmount: 0,
+      pendingAmount: 12000,
+      depositHeld: 24000,
+      dueLabel: "Due 5th",
+      nextDueLabel: "Due 5th",
+      uscNumber: "104528391",
+      eroName: "TGSPDCL • Telangana",
+      prevMeterReading: 4100,
+      currMeterReading: 4100,
+      unitsConsumed: 0,
+      electricityBillAmount: 0,
+      waterBillAmount: 200,
+      electricityBillPaid: false,
+      electricityBillDueDate: "",
+      electricityPaymentDetail: "",
+      electricityLastUpdatedMillis: 0,
+      billDispatchStatus: "PENDING_SEND",
+      billStatusDetail: "",
+      idVerified: true,
+      autoDebit: false,
+      avatarKey: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Sync TGSPDCL bill generated SMS
+  await assertSucceeds(
+    flatRef.update({
+      electricityBillAmount: 1420,
+      electricityBillPaid: false,
+      electricityBillDueDate: "15-12-2026",
+      electricityPaymentDetail: "Bill ₹1,420 • TGSPDCL • Due 15-12-2026",
+      electricityLastUpdatedMillis: Date.now() - 2000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Sync TGSPDCL payment done SMS
+  await assertSucceeds(
+    flatRef.update({
+      electricityBillPaid: true,
+      electricityPaymentDetail: "Paid ₹1,420 • TGSPDCL • Ref TXN99812",
+      electricityLastUpdatedMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject oversized electricityPaymentDetail (>140 chars)
+  await assertFails(
+    flatRef.update({
+      electricityPaymentDetail: "X".repeat(150),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject cross-user update
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("flats").doc("flat_discom_1").update({
+      electricityBillPaid: false,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+

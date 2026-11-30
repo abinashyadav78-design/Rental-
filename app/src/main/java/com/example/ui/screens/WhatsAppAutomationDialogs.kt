@@ -12,21 +12,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,27 +52,55 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DEFAULT_WHATSAPP_FUNCTIONS_BASE_URL
 import com.example.data.model.FlatUnit
+import com.example.data.model.MonthlyBillRecord
 import com.example.data.model.PropertyConfig
 import com.example.data.model.WhatsAppAutomationConfig
 import com.example.data.model.WhatsAppBillingFormatter
 import com.example.data.model.WhatsAppDeliveryStatus
 import com.example.data.model.WhatsAppMessageLog
+import com.example.data.model.WhatsAppMessageType
+import com.example.ui.components.WhatsAppMessagePreviewSurface
 import com.example.ui.components.formatInr
 import com.example.ui.theme.ErrorContainerLight
 import com.example.ui.theme.OnErrorContainerLight
 import com.example.ui.theme.OnSoftSlateBadge
 import com.example.ui.theme.SoftMintBadge
 import com.example.ui.theme.SoftSlateBadge
-import com.example.ui.theme.WhatsAppBubbleTint
-import com.example.ui.theme.WhatsAppCanvas
-import com.example.ui.theme.WhatsAppGreenAccent
-import com.example.util.RentBillPdfGenerator
+import com.example.ui.theme.WaStatusAcceptedAccent
+import com.example.ui.theme.WaStatusAcceptedBg
+import com.example.ui.theme.WaStatusAcceptedBorder
+import com.example.ui.theme.WaStatusAcceptedFg
+import com.example.ui.theme.WaStatusDeliveredAccent
+import com.example.ui.theme.WaStatusDeliveredBg
+import com.example.ui.theme.WaStatusDeliveredBorder
+import com.example.ui.theme.WaStatusDeliveredFg
+import com.example.ui.theme.WaStatusFailedAccent
+import com.example.ui.theme.WaStatusFailedBg
+import com.example.ui.theme.WaStatusFailedBorder
+import com.example.ui.theme.WaStatusFailedFg
+import com.example.ui.theme.WaStatusPendingAccent
+import com.example.ui.theme.WaStatusPendingBg
+import com.example.ui.theme.WaStatusPendingBorder
+import com.example.ui.theme.WaStatusPendingFg
+import com.example.ui.theme.WaStatusReadAccent
+import com.example.ui.theme.WaStatusReadBg
+import com.example.ui.theme.WaStatusReadBorder
+import com.example.ui.theme.WaStatusReadFg
+import com.example.ui.theme.WaStatusSentAccent
+import com.example.ui.theme.WaStatusSentBg
+import com.example.ui.theme.WaStatusSentBorder
+import com.example.ui.theme.WaStatusSentFg
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -167,16 +197,22 @@ fun WhatsAppMessagePreviewDialog(
     templateName: String,
     onDownloadPdf: () -> Unit,
     onSendIndividualBill: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    config: WhatsAppAutomationConfig = WhatsAppAutomationConfig(),
+    onSendPaymentReminder: (() -> Unit)? = null,
+    billRecord: MonthlyBillRecord? = null,
+    onGenerateBillForTenant: (() -> Unit)? = null
 ) {
-    val breakdown = remember(flat, property, billingMonth) {
-        WhatsAppBillingFormatter.computeBreakdown(flat, property, billingMonth)
-    }
-    val previewBody = remember(flat, property, billingMonth) {
-        WhatsAppBillingFormatter.buildOfficialWhatsAppBillMessage(flat, property, billingMonth)
-    }
-    val pdfName = remember(flat, breakdown.monthKey) {
-        RentBillPdfGenerator.buildBillFileName(flat, breakdown.monthKey)
+    var selectedType by remember { mutableStateOf(WhatsAppMessageType.MONTHLY_BILL) }
+    val previewData = remember(flat, property, billingMonth, selectedType, config, billRecord) {
+        WhatsAppBillingFormatter.buildMessagePreviewForType(
+            flat = flat,
+            property = property,
+            billingMonth = billingMonth,
+            messageType = selectedType,
+            config = config,
+            billRecord = billRecord
+        )
     }
 
     AlertDialog(
@@ -185,7 +221,7 @@ fun WhatsAppMessagePreviewDialog(
             Column {
                 Text("WhatsApp Message Preview", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 Text(
-                    text = "Template: $templateName",
+                    text = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} • ${previewData.templateName.ifBlank { templateName }}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )
@@ -198,73 +234,48 @@ fun WhatsAppMessagePreviewDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(WhatsAppCanvas, RoundedCornerShape(14.dp))
-                        .padding(12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = WhatsAppBubbleTint,
-                        border = BorderStroke(1.dp, WhatsAppGreenAccent.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PictureAsPdf,
-                                        contentDescription = "PDF attachment",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = pdfName,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "PDF Document Header • Private Meta Media Upload",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = previewBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("whatsapp_preview_message_body")
-                            )
-                        }
-                    }
-                }
+                WhatsAppMessagePreviewSurface(
+                    flat = flat,
+                    property = property,
+                    billingMonth = billingMonth,
+                    config = config,
+                    selectedMessageType = selectedType,
+                    onSelectMessageType = { selectedType = it },
+                    billRecord = billRecord,
+                    onGenerateBillForTenant = onGenerateBillForTenant
+                )
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    onDismiss()
-                    onSendIndividualBill()
-                },
-                enabled = flat.isWhatsAppEligibleForBills,
-                modifier = Modifier.testTag("preview_send_individual_button")
-            ) {
-                Text("Send Bill")
+            when (selectedType) {
+                WhatsAppMessageType.MONTHLY_BILL -> {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onSendIndividualBill()
+                        },
+                        enabled = previewData.isEligible,
+                        modifier = Modifier.testTag("preview_send_individual_button")
+                    ) {
+                        Text("Send Bill")
+                    }
+                }
+                WhatsAppMessageType.PAYMENT_REMINDER,
+                WhatsAppMessageType.OVERDUE_REMINDER -> {
+                    if (onSendPaymentReminder != null) {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onSendPaymentReminder()
+                            },
+                            enabled = previewData.isEligible,
+                            modifier = Modifier.testTag("preview_send_reminder_button")
+                        ) {
+                            Text("Send Reminder")
+                        }
+                    }
+                }
+                WhatsAppMessageType.PAYMENT_CONFIRMATION -> Unit
             }
         },
         dismissButton = {
@@ -346,76 +357,91 @@ fun WhatsAppTenantHistorySheet(
             } else {
                 messages.forEach { msg ->
                     val statusEnum = msg.deliveryStatusEnum
+                    val statusStyle = whatsAppStatusVisualStyle(statusEnum)
                     val isFailed = statusEnum == WhatsAppDeliveryStatus.FAILED
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(
                             1.dp,
-                            if (isFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                            else MaterialTheme.colorScheme.outlineVariant
+                            statusStyle.borderColor.copy(alpha = if (isFailed) 0.9f else 0.55f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${msg.messageTypeEnum.label} • ${msg.billingMonth}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
-                                DeliveryStatusPill(status = statusEnum, isTest = msg.isTestMessage)
-                            }
-                            Text(
-                                text = "To: ${msg.mobileNumber}  •  Amount: ${formatInr(msg.billAmount)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(statusStyle.accentColor)
                             )
-                            if (msg.whatsappMessageId.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${msg.messageTypeEnum.label} • ${msg.billingMonth}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    DeliveryStatusPill(status = statusEnum, isTest = msg.isTestMessage)
+                                }
                                 Text(
-                                    text = "Meta WAMID: ${msg.whatsappMessageId}",
+                                    text = "To: ${msg.mobileNumber}  •  Amount: ${formatInr(msg.billAmount)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (msg.whatsappMessageId.isNotBlank()) {
+                                    Text(
+                                        text = "Meta WAMID: ${msg.whatsappMessageId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                if (msg.pdfFileName.isNotBlank()) {
+                                    Text(
+                                        text = "Attached PDF: ${msg.pdfFileName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    text = buildTimelineSummary(msg),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
-                            }
-                            if (msg.pdfFileName.isNotBlank()) {
-                                Text(
-                                    text = "Attached PDF: ${msg.pdfFileName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Text(
-                                text = buildTimelineSummary(msg),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            if (isFailed && msg.errorMessage.isNotBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = ErrorContainerLight,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Error (${msg.errorCode.ifBlank { "FAILED" }}): ${msg.errorMessage}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = OnErrorContainerLight,
-                                        modifier = Modifier.padding(8.dp)
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { onResendFailed(msg) },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Resend Failed Message")
+                                if (isFailed && msg.errorMessage.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ErrorContainerLight,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Error (${msg.errorCode.ifBlank { "FAILED" }}): ${msg.errorMessage}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OnErrorContainerLight,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onResendFailed(msg) },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Resend Failed Message")
+                                    }
                                 }
                             }
                         }
@@ -705,33 +731,101 @@ fun WhatsAppScheduleSettingsSheet(
     }
 }
 
+data class WhatsAppStatusVisualStyle(
+    val containerColor: Color,
+    val contentColor: Color,
+    val borderColor: Color,
+    val accentColor: Color,
+    val icon: ImageVector
+)
+
+fun whatsAppStatusVisualStyle(status: WhatsAppDeliveryStatus): WhatsAppStatusVisualStyle = when (status) {
+    WhatsAppDeliveryStatus.DELIVERED -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusDeliveredBg,
+        contentColor = WaStatusDeliveredFg,
+        borderColor = WaStatusDeliveredBorder,
+        accentColor = WaStatusDeliveredAccent,
+        icon = Icons.Rounded.DoneAll
+    )
+    WhatsAppDeliveryStatus.READ -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusReadBg,
+        contentColor = WaStatusReadFg,
+        borderColor = WaStatusReadBorder,
+        accentColor = WaStatusReadAccent,
+        icon = Icons.Rounded.DoneAll
+    )
+    WhatsAppDeliveryStatus.SENT -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusSentBg,
+        contentColor = WaStatusSentFg,
+        borderColor = WaStatusSentBorder,
+        accentColor = WaStatusSentAccent,
+        icon = Icons.Rounded.Check
+    )
+    WhatsAppDeliveryStatus.ACCEPTED -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusAcceptedBg,
+        contentColor = WaStatusAcceptedFg,
+        borderColor = WaStatusAcceptedBorder,
+        accentColor = WaStatusAcceptedAccent,
+        icon = Icons.AutoMirrored.Rounded.Send
+    )
+    WhatsAppDeliveryStatus.FAILED -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusFailedBg,
+        contentColor = WaStatusFailedFg,
+        borderColor = WaStatusFailedBorder,
+        accentColor = WaStatusFailedAccent,
+        icon = Icons.Rounded.ErrorOutline
+    )
+    WhatsAppDeliveryStatus.PENDING -> WhatsAppStatusVisualStyle(
+        containerColor = WaStatusPendingBg,
+        contentColor = WaStatusPendingFg,
+        borderColor = WaStatusPendingBorder,
+        accentColor = WaStatusPendingAccent,
+        icon = Icons.Rounded.Schedule
+    )
+}
+
 @Composable
 fun DeliveryStatusPill(
     status: WhatsAppDeliveryStatus,
-    isTest: Boolean = false
+    isTest: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
-    val (bg, fg, icon) = when (status) {
-        WhatsAppDeliveryStatus.READ,
-        WhatsAppDeliveryStatus.DELIVERED -> Triple(SoftMintBadge, MaterialTheme.colorScheme.primary, Icons.Rounded.CheckCircle)
-        WhatsAppDeliveryStatus.ACCEPTED,
-        WhatsAppDeliveryStatus.SENT -> Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, Icons.AutoMirrored.Rounded.Send)
-        WhatsAppDeliveryStatus.FAILED -> Triple(ErrorContainerLight, OnErrorContainerLight, Icons.Rounded.ErrorOutline)
-        WhatsAppDeliveryStatus.PENDING -> Triple(SoftSlateBadge, OnSoftSlateBadge, Icons.Rounded.Warning)
+    val style = whatsAppStatusVisualStyle(status)
+    val accessibilityLabel = buildString {
+        append("Message status: ${status.label}")
+        if (isTest) append(" (Test mode)")
     }
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = bg
+        color = style.containerColor,
+        border = BorderStroke(1.dp, style.borderColor),
+        modifier = modifier
+            .testTag("status_badge_${status.name.lowercase(Locale.ENGLISH)}")
+            .semantics(mergeDescendants = true) {
+                contentDescription = accessibilityLabel
+            }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(style.accentColor)
+            )
+            Icon(
+                imageVector = style.icon,
+                contentDescription = null,
+                tint = style.contentColor,
+                modifier = Modifier.size(14.dp)
+            )
             Text(
-                text = if (isTest) "${status.label} (Test)" else status.label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg
+                text = if (isTest) "${status.label} • Test" else status.label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = style.contentColor
             )
         }
     }

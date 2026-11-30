@@ -27,14 +27,16 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -88,9 +90,9 @@ import com.example.ui.theme.WhatsAppCanvas
 import com.example.ui.theme.WhatsAppGreenAccent
 
 /**
- * Clean, manual-only Monthly Bills & Sharing screen (built from scratch without automation).
- * Allows the landlord to generate monthly bills, update electricity readings, preview bill
- * messages, share manually via WhatsApp or SMS, view receipts, and mark rent received.
+ * Clean, manual-only Monthly Bills & Sharing screen.
+ * Allows the landlord to generate monthly bills, record manual electricity meter readings,
+ * preview bill messages, share via WhatsApp or SMS, view receipts, and mark rent received.
  */
 @Composable
 fun BillsWhatsAppScreen(
@@ -98,15 +100,17 @@ fun BillsWhatsAppScreen(
     queueFilter: DispatchQueueFilter,
     onCycleQueueFilter: () -> Unit,
     onOpenNewCycleModal: () -> Unit,
-    onSyncAllUscs: () -> Unit,
+    onSyncAllUscs: () -> Unit = {},
     onDispatchBill: (FlatUnit, String) -> Unit,
-    onDispatchAllPending: () -> Unit,
     onOpenTsspdclModal: (FlatUnit) -> Unit,
     onViewDispatchReceipt: (FlatUnit) -> Unit,
     onDraftNoticeWithAi: (FlatUnit) -> Unit = {},
     onOpenElectricityBoardPicker: () -> Unit = {},
     onCollectRent: (FlatUnit) -> Unit = {},
-    onOpenWhatsAppAutomation: () -> Unit = {}
+    onOpenWhatsAppAutomation: () -> Unit = {},
+    onOpenAutoGenerateSheet: () -> Unit = {},
+    onOpenDiscomSmsSync: () -> Unit = {},
+    discomListenerEnabled: Boolean = false
 ) {
     val activeDiscom = remember(
         data.activeProperty.electricityBoardId,
@@ -123,17 +127,6 @@ fun BillsWhatsAppScreen(
 
     val totalCycleBilled = remember(occupiedFlats) {
         occupiedFlats.sumOf { it.totalPayableBill }
-    }
-
-    val pendingShareCount = remember(occupiedFlats) {
-        occupiedFlats.count {
-            it.dispatchStatusEnum == BillDispatchStatus.PENDING_SEND ||
-                it.dispatchStatusEnum == BillDispatchStatus.UNOPENED
-        }
-    }
-
-    val linkedMeterCount = remember(occupiedFlats) {
-        occupiedFlats.count { it.uscNumber.isNotBlank() }
     }
 
     var selectedPreviewFlatId by remember(occupiedFlats) {
@@ -176,9 +169,8 @@ fun BillsWhatsAppScreen(
                         totalCycleBilled = totalCycleBilled,
                         pendingRentTotal = data.pendingRentTotal,
                         paidFlatsCount = data.paidFlatsCount,
-                        pendingShareCount = pendingShareCount,
                         onOpenNewCycleModal = onOpenNewCycleModal,
-                        onDispatchAllPending = onDispatchAllPending
+                        onOpenAutoGenerateSheet = onOpenAutoGenerateSheet
                     )
                 }
 
@@ -237,14 +229,99 @@ fun BillsWhatsAppScreen(
                     }
                 }
 
-                item(key = "electricity_meter_bar") {
-                    ElectricityMeterBarCard(
-                        activeDiscom = activeDiscom,
-                        linkedMeterCount = linkedMeterCount,
-                        occupiedCount = occupiedFlats.size,
-                        onOpenElectricityBoardPicker = onOpenElectricityBoardPicker,
-                        onSyncAllUscs = onSyncAllUscs
-                    )
+                item(key = "discom_sms_sync_entry") {
+                    val uscLinkedCount = occupiedFlats.count { it.uscNumber.isNotBlank() }
+                    val elecPaidCount = occupiedFlats.count { it.uscNumber.isNotBlank() && it.electricityBillPaid }
+                    val elecUnpaidCount = occupiedFlats.count {
+                        it.uscNumber.isNotBlank() && !it.electricityBillPaid && it.electricityBillAmount > 0L
+                    }
+                    ElevatedLedgerCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenDiscomSmsSync)
+                            .testTag("bills_open_discom_sms_sync_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SoftMintBadge,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "TGSPDCL Messages Sync",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SoftMintBadge,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onOpenDiscomSmsSync)
+                                            .testTag("bills_discom_sync_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Sync,
+                                                contentDescription = "Sync TGSPDCL messages",
+                                                tint = OnMintFixed,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Sync",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = OnMintFixed
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = if (uscLinkedCount > 0) {
+                                        "$uscLinkedCount USC • $elecPaidCount Paid • 111138003* Res. Common"
+                                    } else {
+                                        "Auto-fetch TGSPDCL bills • 111138003* to Residential only"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (previewFlat != null) {
@@ -361,9 +438,8 @@ private fun BillsSummaryHeroCard(
     totalCycleBilled: Long,
     pendingRentTotal: Long,
     paidFlatsCount: Int,
-    pendingShareCount: Int,
     onOpenNewCycleModal: () -> Unit,
-    onDispatchAllPending: () -> Unit
+    onOpenAutoGenerateSheet: () -> Unit
 ) {
     EmeraldHeroCard {
         Column(
@@ -516,144 +592,30 @@ private fun BillsSummaryHeroCard(
                 }
 
                 OutlinedButton(
-                    onClick = onDispatchAllPending,
-                    enabled = occupiedCount > 0,
+                    onClick = onOpenAutoGenerateSheet,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
-                        .testTag("bills_share_all_button"),
+                        .testTag("bills_auto_generate_button"),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (occupiedCount > 0) HeroGlassBorder else Color.White.copy(alpha = 0.18f)
-                    ),
+                    border = BorderStroke(1.dp, HeroGlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = Color.White,
-                        disabledContentColor = Color.White.copy(alpha = 0.55f)
+                        contentColor = Color.White
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Share,
+                        imageVector = Icons.Rounded.EventRepeat,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = when {
-                            occupiedCount == 0 -> "Add Tenants to Dispatch Bills"
-                            pendingShareCount > 0 -> "Share $pendingShareCount Pending Bill(s)"
-                            else -> "Share All Tenant Bills"
+                        text = if (property.autoDispatchEnabled) {
+                            "Auto-Generate Bills • ${property.autoDispatchDayOrdinal} of Month"
+                        } else {
+                            "Auto-Generate Bills • Manual Mode"
                         },
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ElectricityMeterBarCard(
-    activeDiscom: ElectricityDiscom,
-    linkedMeterCount: Int,
-    occupiedCount: Int,
-    onOpenElectricityBoardPicker: () -> Unit,
-    onSyncAllUscs: () -> Unit
-) {
-    ElevatedLedgerCard(accentColor = MaterialTheme.colorScheme.primary) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = SoftMintBadge,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = null,
-                                tint = OnMintFixed,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${activeDiscom.shortName} Electricity Meters",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (linkedMeterCount == 0) {
-                                "Last sync: Not synced yet • No USC meters added"
-                            } else {
-                                "$linkedMeterCount of $occupiedCount unit(s) linked • ${activeDiscom.stateName}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenElectricityBoardPicker,
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("bills_change_board_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Public,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Change Board",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Button(
-                    onClick = onSyncAllUscs,
-                    enabled = occupiedCount > 0,
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("bills_sync_meters_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sync,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Update Meters",
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -790,14 +752,11 @@ private fun ManualBillPreviewCard(
                             color = MaterialTheme.colorScheme.outlineVariant
                         )
                         PreviewLineItem("Monthly Rent", formatInr(previewFlat.monthlyRent))
-                        if (previewFlat.electricityBillAmount > 0L) {
+                        if (previewFlat.effectiveCommonElectricityForBill > 0L) {
                             PreviewLineItem(
-                                "Electricity (${activeDiscom.shortName} ${previewFlat.unitsConsumed}U)",
-                                formatInr(previewFlat.electricityBillAmount)
+                                "Common Current (Residential)",
+                                formatInr(previewFlat.effectiveCommonElectricityForBill)
                             )
-                        }
-                        if (previewFlat.commonElectricityAmount > 0L) {
-                            PreviewLineItem("Common Current", formatInr(previewFlat.commonElectricityAmount))
                         }
                         if (previewFlat.waterBillAmount > 0L) {
                             PreviewLineItem("Water Charges", formatInr(previewFlat.waterBillAmount))
@@ -975,34 +934,40 @@ private fun TenantBillItemCard(
                     }
                 }
 
-                // Rent settlement pill: light red when pending, emerald mint when settled
-                Surface(
-                    modifier = Modifier.testTag("bill_rent_status_${flat.flatNumber}"),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSettled) SoftMintBadge else ErrorContainerLight
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                // Rent status: emerald mint pill when settled, plain red Due text when unpaid
+                if (isSettled) {
+                    Surface(
+                        modifier = Modifier.testTag("bill_rent_status_${flat.flatNumber}"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = SoftMintBadge
                     ) {
-                        Icon(
-                            imageVector = if (isSettled) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = if (isSettled) OnMintFixed else OnErrorContainerLight,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isSettled) {
-                                "Rent Settled"
-                            } else {
-                                "Rent Pending • ${formatInr(pendingDue)}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSettled) OnMintFixed else OnErrorContainerLight
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = OnMintFixed,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Rent Settled",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OnMintFixed
+                            )
+                        }
                     }
+                } else {
+                    Text(
+                        text = if (pendingDue > 0L) "Due ${formatInr(pendingDue)}" else "Due",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("bill_rent_status_${flat.flatNumber}")
+                    )
                 }
             }
 
@@ -1023,18 +988,13 @@ private fun TenantBillItemCard(
                         label = "Rent",
                         value = formatInr(flat.monthlyRent)
                     )
-                    BillMiniMetric(
-                        label = activeDiscom.shortName,
-                        value = formatInr(flat.electricityBillAmount),
-                        clickable = true,
-                        onClick = onEditElectricity
-                    )
-                    if (flat.commonElectricityAmount > 0L) {
+                    if (flat.effectiveCommonElectricityForBill > 0L) {
                         BillMiniMetric(
-                            label = "Common",
-                            value = formatInr(flat.commonElectricityAmount)
+                            label = "Common (Res)",
+                            value = formatInr(flat.effectiveCommonElectricityForBill)
                         )
-                    } else if (flat.waterBillAmount > 0L) {
+                    }
+                    if (flat.waterBillAmount > 0L) {
                         BillMiniMetric(
                             label = "Water",
                             value = formatInr(flat.waterBillAmount)
@@ -1045,6 +1005,145 @@ private fun TenantBillItemCard(
                         value = formatInr(flat.totalPayableBill),
                         emphasize = true
                     )
+                }
+            }
+
+            // Current Bill Meter Reading Strip (Manual entry only)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onEditElectricity)
+                    .testTag("bill_meter_reading_${flat.flatNumber}"),
+                shape = RoundedCornerShape(12.dp),
+                color = MintFixed.copy(alpha = 0.22f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = "Current electricity meter reading",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (flat.currMeterReading > 0L) {
+                                        "Curr Reading: ${flat.currMeterReading} kWh"
+                                    } else {
+                                        "Curr Reading: Not recorded"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (flat.unitsConsumed > 0L) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SoftMintBadge
+                                    ) {
+                                        Text(
+                                            text = "${flat.unitsConsumed} U",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OnMintFixed,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (flat.electricityBillPaid) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SoftMintBadge,
+                                        modifier = Modifier.testTag("bill_elec_paid_badge_${flat.flatNumber}")
+                                    ) {
+                                        Text(
+                                            text = "Elec Paid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OnMintFixed,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                } else if (flat.electricityBillAmount > 0L && flat.uscNumber.isNotBlank()) {
+                                    Text(
+                                        text = "Elec Unpaid",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("bill_elec_paid_badge_${flat.flatNumber}")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = buildString {
+                                    append("Tenant Meter (Not in Rent)")
+                                    if (flat.electricityBillAmount > 0L) {
+                                        append(" • ${formatInr(flat.electricityBillAmount)}")
+                                    }
+                                    if (flat.electricityPaymentDetail.isNotBlank()) {
+                                        append(" • ${flat.electricityPaymentDetail}")
+                                    } else if (flat.uscNumber.isNotBlank()) {
+                                        append(" • ${activeDiscom.consumerIdLabel}: ${flat.uscNumber}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (flat.electricityBillPaid) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onEditElectricity)
+                            .testTag("bill_edit_meter_${flat.flatNumber}"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = SoftMintBadge,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit meter reading",
+                                tint = OnMintFixed,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OnMintFixed
+                            )
+                        }
+                    }
                 }
             }
 

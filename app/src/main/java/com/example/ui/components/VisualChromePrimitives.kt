@@ -157,7 +157,7 @@ fun FrostedHeroStatTile(
 @Composable
 fun ElevatedLedgerCard(
     modifier: Modifier = Modifier,
-    accentColor: Color? = null,
+    @Suppress("UNUSED_PARAMETER") accentColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -177,22 +177,10 @@ fun ElevatedLedgerCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (accentColor != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(accentColor, accentColor.copy(alpha = 0.25f))
-                            )
-                        )
-                )
-            }
             content()
         }
     }

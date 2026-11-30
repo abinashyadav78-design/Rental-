@@ -1,4 +1,9 @@
-import { MESSAGE_TYPES } from "./config.js";
+import {
+  DEFAULT_TEMPLATE_VARIABLE_DEFAULTS,
+  DEFAULT_TEMPLATE_VARIABLE_LABELS,
+  DEFAULT_TEMPLATE_VARIABLES_ORDER,
+  MESSAGE_TYPES,
+} from "./config.js";
 
 /**
  * Formats an integer INR amount using standard Indian numbering (e.g. 12500 -> "12,500").
@@ -68,21 +73,24 @@ export function normalizeAndValidateWhatsAppPhone(rawNumber, countryCode = "+91"
 }
 
 /**
- * Computes deterministic monthly bill breakdown from existing FlatUnit fields without
- * modifying or duplicating existing RentLedger billing formulas:
+ * Computes deterministic monthly bill breakdown from existing FlatUnit fields matching
+ * RentLedger billing rules:
  *   Rent            = flat.monthlyRent
- *   Electricity     = flat.electricityBillAmount
- *   Maintenance     = flat.waterBillAmount + flat.commonElectricityAmount
+ *   Electricity     = flat.commonElectricityAmount ONLY for RESIDENTIAL units (0 for COMMERCIAL;
+ *                     individual tenant electricityBillAmount is tracked separately and excluded)
+ *   Maintenance     = flat.waterBillAmount
  *   CurrentCharges  = Rent + Electricity + Maintenance
  *   PreviousBalance = max(0, effectivePending - CurrentCharges)
  *   TotalAmount     = CurrentCharges + PreviousBalance
  */
 export function computeBillBreakdown(flat, property, billingMonth, monthKey) {
   const monthlyRent = Math.max(0, Math.round(Number(flat.monthlyRent) || 0));
-  const electricityAmount = Math.max(0, Math.round(Number(flat.electricityBillAmount) || 0));
-  const waterBill = Math.max(0, Math.round(Number(flat.waterBillAmount) || 0));
-  const commonElec = Math.max(0, Math.round(Number(flat.commonElectricityAmount) || 0));
-  const maintenanceAmount = waterBill + commonElec;
+  const isResidential =
+    String(flat.unitCategory || "RESIDENTIAL").trim().toUpperCase() === "RESIDENTIAL";
+  const electricityAmount = isResidential
+    ? Math.max(0, Math.round(Number(flat.commonElectricityAmount) || 0))
+    : 0;
+  const maintenanceAmount = Math.max(0, Math.round(Number(flat.waterBillAmount) || 0));
   const currentCycleTotal = monthlyRent + electricityAmount + maintenanceAmount;
 
   const isSettled = isFlatPaid(flat);
@@ -151,67 +159,122 @@ function resolveDueDateLabel(flat, billingMonth) {
   return `${dayPadded} ${billingMonth}`;
 }
 
-/**
- * Exact WhatsApp message preview text matching Section 7 specification:
- *
- * Dear {{Tenant_Name}},
- *
- * Your rental bill for {{Billing_Month}} is ready.
- *
- * Property: {{Property_Name}}
- *
- * Monthly Rent: ₹{{Rent}}
- * Electricity: ₹{{Electricity}}
- * Maintenance: ₹{{Maintenance}}
- * Previous Balance: ₹{{Previous_Balance}}
- *
- * Total Amount: ₹{{Total_Amount}}
- *
- * Due Date: {{Due_Date}}
- *
- * Please find your rental bill PDF attached.
- *
- * Thank you.
- * Rental Management Team.
- */
-export function buildMonthlyBillPreviewText(bill) {
-  return [
-    `Dear ${bill.tenantName},`,
-    "",
-    `Your rental bill for ${bill.billingMonth} is ready.`,
-    "",
-    `Property: ${bill.propertyName}`,
-    "",
-    `Monthly Rent: ₹${formatInrNumber(bill.monthlyRent)}`,
-    `Electricity: ₹${formatInrNumber(bill.electricityAmount)}`,
-    `Maintenance: ₹${formatInrNumber(bill.maintenanceAmount)}`,
-    `Previous Balance: ₹${formatInrNumber(bill.previousBalance)}`,
-    "",
-    `Total Amount: ₹${formatInrNumber(bill.totalAmount)}`,
-    "",
-    `Due Date: ${bill.dueDateLabel}`,
-    "",
-    "Please find your rental bill PDF attached.",
-    "",
-    "Thank you.",
-    "Rental Management Team.",
-  ].join("\n");
+function resolveNumericWithDefault(amount, fallbackValue) {
+  const safeNum = Math.max(0, Math.round(Number(amount) || 0));
+  if (safeNum > 0) return formatInrNumber(safeNum);
+  const digits = String(fallbackValue ?? "").replace(/\D/g, "");
+  if (digits && Number(digits) > 0) {
+    return formatInrNumber(Number(digits));
+  }
+  const trimmed = String(fallbackValue ?? "").trim();
+  return trimmed || "0";
 }
 
 /**
- * Builds the official Meta WhatsApp Business Cloud API template payload.
- *
- * Template variable order for `billTemplateName` (document header + 9 body params):
- *   Header: document { id: mediaId, filename: pdfFileName }
- *   {{1}} Tenant_Name
- *   {{2}} Billing_Month
- *   {{3}} Property_Name
- *   {{4}} Rent
- *   {{5}} Electricity
- *   {{6}} Maintenance
- *   {{7}} Previous_Balance
- *   {{8}} Total_Amount
- *   {{9}} Due_Date
+ * Resolves ordered Meta template parameter entries from admin-saved Firestore config
+ * (`templateVariablesOrder`, `templateVariableDefaults`, `templateVariableLabels`)
+ * so variables are never hardcoded in Cloud Functions.
+ */
+export function resolveConfiguredTemplateParams(bill, config = {}) {
+  const allowedKeys = Object.keys(DEFAULT_TEMPLATE_VARIABLE_LABELS);
+  const rawOrder = Array.isArray(config?.templateVariablesOrder)
+    ? config.templateVariablesOrder
+    : DEFAULT_TEMPLATE_VARIABLES_ORDER;
+
+  const order = [];
+  for (const item of rawOrder) {
+    const key = String(item || "").trim().toLowerCase();
+    if (allowedKeys.includes(key) && !order.includes(key)) {
+      order.push(key);
+    }
+  }
+  const effectiveOrder = order.length > 0 ? order : [...DEFAULT_TEMPLATE_VARIABLES_ORDER];
+
+  const defaults = {
+    ...DEFAULT_TEMPLATE_VARIABLE_DEFAULTS,
+    ...(config?.templateVariableDefaults && typeof config.templateVariableDefaults === "object"
+      ? config.templateVariableDefaults
+      : {}),
+  };
+  const labels = {
+    ...DEFAULT_TEMPLATE_VARIABLE_LABELS,
+    ...(config?.templateVariableLabels && typeof config.templateVariableLabels === "object"
+      ? config.templateVariableLabels
+      : {}),
+  };
+
+  const resolvedMap = {
+    tenant_name: String(bill.tenantName || "").trim() || String(defaults.tenant_name || "Tenant"),
+    billing_month: String(bill.billingMonth || "").trim() || String(defaults.billing_month || "Current Month"),
+    property_name: String(bill.propertyName || "").trim() || String(defaults.property_name || "Rental Property"),
+    rent: resolveNumericWithDefault(bill.monthlyRent, defaults.rent),
+    electricity: resolveNumericWithDefault(bill.electricityAmount, defaults.electricity),
+    maintenance: resolveNumericWithDefault(bill.maintenanceAmount, defaults.maintenance),
+    previous_balance: resolveNumericWithDefault(bill.previousBalance, defaults.previous_balance),
+    total_amount: resolveNumericWithDefault(bill.totalAmount, defaults.total_amount),
+    due_date: String(bill.dueDateLabel || "").trim() || String(defaults.due_date || "05th of month"),
+  };
+
+  return {
+    order: effectiveOrder,
+    labels,
+    defaults,
+    values: resolvedMap,
+    orderedParams: effectiveOrder.map((key) => ({
+      key,
+      label: String(labels[key] || DEFAULT_TEMPLATE_VARIABLE_LABELS[key] || key).trim(),
+      text: String(resolvedMap[key] ?? defaults[key] ?? ""),
+    })),
+  };
+}
+
+/**
+ * Builds the WhatsApp message preview text using admin-saved Firestore template variable configuration.
+ */
+export function buildMonthlyBillPreviewText(bill, config = {}) {
+  const { order, labels, values } = resolveConfiguredTemplateParams(bill, config);
+  const rawCurrency = String(config?.templateCurrencySymbol || "");
+  const currency = rawCurrency.trim() ? rawCurrency.trimStart() : "₹";
+  const greeting = String(config?.templateGreetingPrefix || "Dear").trim() || "Dear";
+  const footer =
+    String(config?.templateFooterText || "").trim() ||
+    "Please find your rental bill PDF attached.\n\nThank you.\nRental Management Team.";
+
+  const lines = [
+    `${greeting} ${values.tenant_name},`,
+    "",
+    `Your rental bill for ${values.billing_month} is ready.`,
+  ];
+
+  if (order.includes("property_name")) {
+    lines.push("", `${labels.property_name || "Property"}: ${values.property_name}`);
+  }
+
+  const chargeKeys = order.filter((k) =>
+    ["rent", "electricity", "maintenance", "previous_balance"].includes(k)
+  );
+  if (chargeKeys.length > 0) {
+    lines.push("");
+    for (const key of chargeKeys) {
+      lines.push(`${labels[key] || key}: ${currency}${values[key]}`);
+    }
+  }
+
+  if (order.includes("total_amount")) {
+    lines.push("", `${labels.total_amount || "Total Amount"}: ${currency}${values.total_amount}`);
+  }
+
+  if (order.includes("due_date")) {
+    lines.push("", `${labels.due_date || "Due Date"}: ${values.due_date}`);
+  }
+
+  lines.push("", footer);
+  return lines.join("\n");
+}
+
+/**
+ * Builds the official Meta WhatsApp Business Cloud API template payload using dynamic
+ * admin-saved template variable order and default values from Firestore.
  */
 export function buildMetaTemplatePayload({
   toMetaPhone,
@@ -225,6 +288,7 @@ export function buildMetaTemplatePayload({
   const languageCode = String(config?.templateLanguageCode || "en").trim() || "en";
 
   if (messageType === MESSAGE_TYPES.MONTHLY_BILL) {
+    const { orderedParams } = resolveConfiguredTemplateParams(bill, config);
     const components = [];
     if (mediaId) {
       components.push({
@@ -242,17 +306,10 @@ export function buildMetaTemplatePayload({
     }
     components.push({
       type: "body",
-      parameters: [
-        { type: "text", text: bill.tenantName },
-        { type: "text", text: bill.billingMonth },
-        { type: "text", text: bill.propertyName },
-        { type: "text", text: formatInrNumber(bill.monthlyRent) },
-        { type: "text", text: formatInrNumber(bill.electricityAmount) },
-        { type: "text", text: formatInrNumber(bill.maintenanceAmount) },
-        { type: "text", text: formatInrNumber(bill.previousBalance) },
-        { type: "text", text: formatInrNumber(bill.totalAmount) },
-        { type: "text", text: bill.dueDateLabel },
-      ],
+      parameters: orderedParams.map((entry) => ({
+        type: "text",
+        text: entry.text,
+      })),
     });
     return {
       messaging_product: "whatsapp",

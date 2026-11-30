@@ -32,13 +32,9 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,10 +48,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,11 +106,10 @@ fun RentLedgerTopBar(
     onPropertyClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onOpenWhatsAppAutomation: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppAutomation: () -> Unit = {}
 ) {
     val totalUnits = occupiedCount + vacantCount
     val occupancyPct = if (totalUnits > 0) (occupiedCount * 100) / totalUnits else 0
-    var showTopMenu by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -168,7 +159,7 @@ fun RentLedgerTopBar(
                         ) {
                             Text(
                                 text = property.name,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -197,7 +188,7 @@ fun RentLedgerTopBar(
                                 } else {
                                     "$occupancyPct% Occupied • $totalUnits Units"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -247,75 +238,6 @@ fun RentLedgerTopBar(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
-                        }
-                    }
-
-                    Box {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable { showTopMenu = true }
-                                .minimumInteractiveComponentSize()
-                                .testTag("top_bar_menu_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Open menu",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showTopMenu,
-                            onDismissRequest = { showTopMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "WHATSAPP AUTOMATION",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Chat,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showTopMenu = false
-                                    onOpenWhatsAppAutomation()
-                                },
-                                modifier = Modifier.testTag("menu_whatsapp_automation")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Switch Property") },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Apartment, contentDescription = null)
-                                },
-                                onClick = {
-                                    showTopMenu = false
-                                    onPropertyClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Account & Settings") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.Person, contentDescription = null)
-                                },
-                                onClick = {
-                                    showTopMenu = false
-                                    onProfileClick()
-                                }
-                            )
                         }
                     }
 

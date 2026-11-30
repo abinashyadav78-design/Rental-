@@ -9,8 +9,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
-import com.example.ai.ElectricityBillScanUiState
-import com.example.ai.ExtractedElectricityBillData
 import com.example.data.ElectricityDiscom
 import com.example.data.IndiaElectricityCatalog
 import com.example.data.model.FlatStatus
@@ -19,13 +17,10 @@ import com.example.data.model.PropertyConfig
 import com.example.data.model.UnitCategory
 import com.example.ui.RentLedgerDashboardData
 import com.example.ui.TenantFilterTab
-import com.example.ui.components.ElectricityBillFetchSheet
 import com.example.ui.components.ElectricityBoardPickerSheet
 import com.example.ui.screens.TenantsScreen
 import com.example.ui.theme.RentLedgerTheme
 import com.example.util.PlatformActions
-import com.example.util.PortalAccessStatus
-import com.example.util.PortalCheckResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -275,134 +270,9 @@ class IndiaElectricityCatalogTest {
 
         composeTestRule.onNodeWithTag("tenants_list")
             .performScrollToNode(hasTestTag("change_electricity_board_button"))
-        composeTestRule.onNodeWithText("BESCOM Bill Auto-Fetch").assertIsDisplayed()
+        composeTestRule.onNodeWithText("BESCOM Manual Tariff Board").assertIsDisplayed()
         composeTestRule.onNodeWithTag("change_electricity_board_button").performClick()
 
         assertTrue(pickerOpened)
-    }
-
-    @Test
-    fun `portal HTTP 403 classification and BBPS fallback URLs handle blocked state portals`() {
-        val blocked403 = PlatformActions.classifyPortalHttpCode(403)
-        assertEquals(PortalAccessStatus.BLOCKED_403, blocked403.status)
-        assertEquals(403, blocked403.httpCode)
-        assertTrue(blocked403.message.contains("403"))
-
-        val reachable = PlatformActions.classifyPortalHttpCode(200)
-        assertEquals(PortalAccessStatus.REACHABLE, reachable.status)
-
-        val unreachable = PlatformActions.classifyPortalHttpCode(503)
-        assertEquals(PortalAccessStatus.UNREACHABLE, unreachable.status)
-
-        assertTrue(IndiaElectricityCatalog.ALL_INDIA_STANDARD.portalUrl.startsWith("https://"))
-        assertTrue(!IndiaElectricityCatalog.ALL_INDIA_STANDARD.portalUrl.contains("bharatbillpay.com"))
-        assertTrue(IndiaElectricityCatalog.BBPS_PAYTM_URL.startsWith("https://"))
-        assertTrue(IndiaElectricityCatalog.BBPS_AMAZON_URL.startsWith("https://"))
-
-        val bescom = IndiaElectricityCatalog.findById("BESCOM")!!
-        val googleUrl = IndiaElectricityCatalog.googlePortalSearchUrl(bescom)
-        assertTrue(googleUrl.startsWith("https://www.google.com/search?q="))
-        assertTrue(googleUrl.contains("BESCOM"))
-    }
-
-    @Test
-    fun `bill fetch sheet handles HTTP 403 cleanly with meter calculator and BBPS fallback`() {
-        val bescom = IndiaElectricityCatalog.findById("BESCOM")!!
-        var appliedAmount: Long? = null
-        var openedUrl: String? = null
-        var copiedConsumerId: String? = null
-
-        composeTestRule.setContent {
-            RentLedgerTheme {
-                ElectricityBillFetchSheet(
-                    discom = bescom,
-                    consumerNumber = "RR-908877",
-                    portalStatusOverride = PlatformActions.classifyPortalHttpCode(403),
-                    onPickBillPhotoToScan = {},
-                    onApplyScannedBill = {},
-                    onApplyCalculatedBill = { amount, _, _, _ -> appliedAmount = amount },
-                    onOpenUrlWithCopy = { url, _, idToCopy ->
-                        openedUrl = url
-                        copiedConsumerId = idToCopy
-                    },
-                    onCopyConsumerNo = {},
-                    onChangeBoardClick = {},
-                    onDismiss = {}
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // Shows friendly HTTP 403 notice instead of failing blindly
-        composeTestRule.onNodeWithTag("portal_reachability_banner")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("BESCOM Portal Blocked (HTTP 403)")
-            .assertIsDisplayed()
-
-        // BBPS fallback opens Paytm BBPS and passes consumer ID for clipboard copy
-        composeTestRule.onNodeWithTag("fetch_bbps_paytm_button")
-            .performScrollTo()
-            .performClick()
-        assertEquals(IndiaElectricityCatalog.BBPS_PAYTM_URL, openedUrl)
-        assertEquals("RR-908877", copiedConsumerId)
-
-        // In-app state tariff meter calculator works offline with zero 403
-        composeTestRule.onNodeWithTag("fetch_calc_prev_input")
-            .performScrollTo()
-            .performTextReplacement("1000")
-        composeTestRule.onNodeWithTag("fetch_calc_curr_input")
-            .performScrollTo()
-            .performTextReplacement("1200")
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("apply_calculated_bill_button")
-            .performScrollTo()
-            .performClick()
-
-        val expectedBescom200 = IndiaElectricityCatalog.calculateBill(bescom, 200L, UnitCategory.RESIDENTIAL).totalBill
-        assertEquals(expectedBescom200, appliedAmount)
-    }
-
-    @Test
-    fun `bill fetch sheet applies AI scanned electricity bill data directly`() {
-        val msedcl = IndiaElectricityCatalog.findById("MSEDCL")!!
-        var appliedExtracted: ExtractedElectricityBillData? = null
-        val scanned = ExtractedElectricityBillData(
-            billAmountInr = 2460L,
-            unitsConsumed = 240L,
-            prevReading = 5100L,
-            currReading = 5340L,
-            consumerNumber = "170022994411",
-            boardName = "MSEDCL",
-            summaryNote = "Extracted MSEDCL bill for ₹2,460."
-        )
-
-        composeTestRule.setContent {
-            RentLedgerTheme {
-                ElectricityBillFetchSheet(
-                    discom = msedcl,
-                    consumerNumber = "",
-                    billScanState = ElectricityBillScanUiState.Success(scanned),
-                    portalStatusOverride = PortalCheckResult(PortalAccessStatus.BLOCKED_403, 403, "Blocked"),
-                    onPickBillPhotoToScan = {},
-                    onApplyScannedBill = { appliedExtracted = it },
-                    onApplyCalculatedBill = { _, _, _, _ -> },
-                    onOpenUrlWithCopy = { _, _, _ -> },
-                    onCopyConsumerNo = {},
-                    onChangeBoardClick = {},
-                    onDismiss = {}
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("apply_scanned_bill_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-
-        assertEquals(2460L, appliedExtracted?.billAmountInr)
-        assertEquals("170022994411", appliedExtracted?.consumerNumber)
     }
 }

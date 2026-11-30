@@ -17,6 +17,7 @@ import {
   buildRentBillPdfFileName,
   getOrCreatePrivateBillPdf,
 } from "./pdfGenerator.js";
+export { processMetaWebhookStatuses } from "./webhookHandler.js";
 
 /**
  * Loads user's WhatsApp automation config merged with safe defaults.
@@ -593,90 +594,6 @@ export async function sendBulkNotificationsForUser({
   };
 }
 
-/**
- * Processes incoming Meta WhatsApp webhook delivery-status events:
- *   accepted -> ACCEPTED
- *   sent     -> SENT
- *   delivered -> DELIVERED
- *   read     -> READ
- *   failed   -> FAILED (with errorCode & errorMessage)
- */
-export async function processMetaWebhookStatuses({
-  db,
-  webhookPayload,
-  now = new Date(),
-  serverTimestamp = () => now,
-}) {
-  const entries = Array.isArray(webhookPayload?.entry) ? webhookPayload.entry : [];
-  let processedCount = 0;
-  let updatedCount = 0;
-
-  for (const entry of entries) {
-    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
-    for (const change of changes) {
-      const statuses = Array.isArray(change?.value?.statuses) ? change.value.statuses : [];
-      for (const statusEvent of statuses) {
-        processedCount += 1;
-        const wamid = String(statusEvent?.id || "").trim();
-        if (!wamid) continue;
-
-        const indexSnap = await db.collection("whatsappMessageIndex").doc(wamid).get();
-        if (!indexSnap.exists) continue;
-        const { userId, messageDocId, flatId } = indexSnap.data() || {};
-        if (!userId || !messageDocId) continue;
-
-        const rawStatus = String(statusEvent?.status || "").toLowerCase();
-        const mappedStatus = mapMetaStatus(rawStatus);
-        if (!mappedStatus) continue;
-
-        const eventMillis = statusEvent?.timestamp
-          ? Number(statusEvent.timestamp) * 1000
-          : now.getTime();
-        const msgRef = db
-          .collection("users")
-          .doc(userId)
-          .collection("whatsappMessages")
-          .doc(messageDocId);
-
-        const updates = {
-          status: mappedStatus,
-          updatedAt: serverTimestamp(),
-        };
-        if (mappedStatus === DELIVERY_STATUS.SENT) {
-          updates.sentAtMillis = eventMillis;
-        } else if (mappedStatus === DELIVERY_STATUS.DELIVERED) {
-          updates.deliveredAtMillis = eventMillis;
-        } else if (mappedStatus === DELIVERY_STATUS.READ) {
-          updates.readAtMillis = eventMillis;
-        } else if (mappedStatus === DELIVERY_STATUS.FAILED) {
-          updates.failedAtMillis = eventMillis;
-          const firstErr = Array.isArray(statusEvent?.errors) ? statusEvent.errors[0] : null;
-          updates.errorCode = String(firstErr?.code || "WEBHOOK_FAILED").slice(0, 40);
-          updates.errorMessage = String(
-            firstErr?.title || firstErr?.message || firstErr?.error_data?.details || "Delivery failed"
-          ).slice(0, 240);
-        }
-
-        await msgRef.update(updates);
-        updatedCount += 1;
-
-        if (flatId && (mappedStatus === DELIVERY_STATUS.DELIVERED || mappedStatus === DELIVERY_STATUS.READ)) {
-          const flatRef = db.collection("users").doc(userId).collection("flats").doc(flatId);
-          const flatSnap = await flatRef.get();
-          if (flatSnap.exists && !isFlatPaid(flatSnap.data())) {
-            await flatRef.update({
-              billDispatchStatus: "DELIVERED",
-              billStatusDetail: `WhatsApp ${mappedStatus.toLowerCase()}`,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return { processedCount, updatedCount };
-}
 
 /**
  * Executes the daily Asia/Kolkata scheduled billing checks for a single user
@@ -762,22 +679,6 @@ export async function runScheduledBillingForUser({
   };
 }
 
-function mapMetaStatus(rawStatus) {
-  switch (rawStatus) {
-    case "accepted":
-      return DELIVERY_STATUS.ACCEPTED;
-    case "sent":
-      return DELIVERY_STATUS.SENT;
-    case "delivered":
-      return DELIVERY_STATUS.DELIVERED;
-    case "read":
-      return DELIVERY_STATUS.READ;
-    case "failed":
-      return DELIVERY_STATUS.FAILED;
-    default:
-      return null;
-  }
-}
 
 function resolveTemplateName(messageType, config) {
   switch (messageType) {

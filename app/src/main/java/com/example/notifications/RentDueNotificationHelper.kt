@@ -99,6 +99,79 @@ object RentDueNotificationHelper {
         }
     }
 
+    fun postDiscomMessageSyncedNotification(
+        context: Context,
+        event: PendingDiscomSmsEvent
+    ): Boolean {
+        createNotificationChannel(context)
+        if (!hasNotificationPermission(context)) {
+            return false
+        }
+
+        val isCommon = event.isCommonBill || DiscomSmsMatcher.isCommonBillUsc(event.matchedUscNumber)
+        val unitLabel = if (isCommon) "Residential Flats" else "${event.unitPrefix} ${event.flatNumber}"
+        val amountText = if (event.amountInr > 0L) RentDueCalculator.formatInrPlain(event.amountInr) else ""
+        val isPaid = event.messageType == DiscomMessageType.PAYMENT_DONE
+        val title = when {
+            isCommon && isPaid -> "${event.discomName} Common Bill Paid"
+            isCommon -> "${event.discomName} Common Bill • Residential Only"
+            isPaid -> "${event.discomName} Bill Paid • $unitLabel"
+            else -> "${event.discomName} Bill Synced • $unitLabel"
+        }
+        val shortText = when {
+            isCommon && isPaid -> "USC ${event.matchedUscNumber} • Paid $amountText (Common Meter)".trim()
+            isCommon -> "USC ${event.matchedUscNumber} • $amountText split to Residential flats"
+            isPaid -> "USC ${event.matchedUscNumber} • Paid $amountText (${event.tenantName})".trim()
+            else -> {
+                val dueSuffix = event.dueDateLabel.takeIf { it.isNotBlank() }?.let { " • Due $it" }.orEmpty()
+                "USC ${event.matchedUscNumber} • $amountText$dueSuffix (Tenant section)"
+            }
+        }
+        val bigText = when {
+            isCommon && isPaid ->
+                "${event.discomName} common meter payment confirmation${if (amountText.isNotBlank()) " of $amountText" else ""} (USC ${event.matchedUscNumber}) synced from ${event.sourceAppLabel}."
+            isCommon ->
+                "${event.discomName} common electricity bill of $amountText (USC ${event.matchedUscNumber}) fetched from ${event.sourceAppLabel} and split equally to Residential flats only."
+            isPaid ->
+                "${event.discomName} payment confirmation${if (amountText.isNotBlank()) " of $amountText" else ""} matched to ${event.tenantName} ($unitLabel, USC ${event.matchedUscNumber}) via ${event.sourceAppLabel}. Electricity bill marked as PAID in Tenants."
+            else -> {
+                val unitsSuffix = event.unitsConsumed?.let { " ($it units)" }.orEmpty()
+                val dueSuffix = event.dueDateLabel.takeIf { it.isNotBlank() }?.let { " Due: $it." }.orEmpty()
+                "${event.discomName} electricity bill of $amountText$unitsSuffix matched to ${event.tenantName} ($unitLabel, USC ${event.matchedUscNumber}) via ${event.sourceAppLabel}.$dueSuffix Placed in Tenants section (not included in rent bill)."
+            }
+        }
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, if (isCommon) TAB_BILLS else TAB_DASHBOARD)
+            putExtra(EXTRA_FLAT_ID, event.flatId)
+        }
+        val requestCode = event.eventId.hashCode()
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_UPI_PAYMENTS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(shortText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(contentPendingIntent)
+            .setAutoCancel(true)
+            .addAction(0, if (isCommon) "Open Bills" else "Open Tenants", contentPendingIntent)
+
+        return try {
+            NotificationManagerCompat.from(context).notify(requestCode, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -182,6 +255,51 @@ object RentDueNotificationHelper {
         } else {
             builder.addAction(0, "Open Bills", contentPendingIntent)
         }
+
+        return try {
+            NotificationManagerCompat.from(context).notify(requestCode, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun postAutoCycleBillsGeneratedNotification(
+        context: Context,
+        propertyName: String,
+        cycleMonth: String,
+        generatedCount: Int
+    ): Boolean {
+        createNotificationChannel(context)
+        if (!hasNotificationPermission(context)) {
+            return false
+        }
+
+        val title = "$cycleMonth Bills Auto-Generated"
+        val shortText = "$propertyName • $generatedCount occupied unit(s) billed automatically"
+        val bigText = "Scheduled cycle bills for $cycleMonth have been generated for $generatedCount occupied unit(s) in $propertyName. Tap to review or send bills."
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_BILLS)
+        }
+        val requestCode = ("auto_cycle_$propertyName|$cycleMonth").hashCode()
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(shortText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(contentPendingIntent)
+            .setAutoCancel(true)
+            .addAction(0, "Open Bills", contentPendingIntent)
 
         return try {
             NotificationManagerCompat.from(context).notify(requestCode, builder.build())

@@ -303,20 +303,24 @@ fun ReceivePaymentSheet(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                             val selectedDue = selectedFlat?.effectivePendingAmount ?: 0L
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selectedDue > 0L) MaterialTheme.colorScheme.errorContainer else MintFixed
-                            ) {
+                            if (selectedDue > 0L) {
                                 Text(
-                                    text = if (selectedDue > 0L) {
-                                        "Rent Pending ${formatInr(selectedDue)}"
-                                    } else {
-                                        "Advance / Credit"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (selectedDue > 0L) MaterialTheme.colorScheme.onErrorContainer else OnMintFixed,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    text = "Due ${formatInr(selectedDue)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.error
                                 )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MintFixed
+                                ) {
+                                    Text(
+                                        text = "Advance / Credit",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = OnMintFixed,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                         OutlinedTextField(
@@ -1728,7 +1732,7 @@ fun AddFlatTenantSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "WhatsApp Billing Settings",
+                                text = "WhatsApp Configuration",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1796,14 +1800,14 @@ fun AddFlatTenantSheet(
                             .clickable {
                                 val next = !whatsappOptIn
                                 whatsappOptIn = next
-                                if (!next) whatsappNotificationsEnabled = false
+                                whatsappNotificationsEnabled = next
                             },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                text = "WhatsApp Notification Consent (Opt-In)",
+                                text = "Notification Consent (Opt-In)",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1817,7 +1821,7 @@ fun AddFlatTenantSheet(
                             checked = whatsappOptIn,
                             onCheckedChange = { checked ->
                                 whatsappOptIn = checked
-                                if (!checked) whatsappNotificationsEnabled = false
+                                whatsappNotificationsEnabled = checked
                             },
                             modifier = Modifier.testTag("tenant_whatsapp_optin_switch")
                         )
@@ -2098,7 +2102,9 @@ fun TenantStatementSheet(
     onDismiss: () -> Unit,
     ownerName: String = "",
     onOpenAgreementPdf: ((File) -> Unit)? = null,
-    onShareAgreementPdf: ((File, String, String) -> Unit)? = null
+    onShareAgreementPdf: ((File, String, String) -> Unit)? = null,
+    onSaveWhatsAppConfig: ((countryCode: String, mobileNumber: String, notificationConsent: Boolean) -> Unit)? = null,
+    onOpenWhatsAppSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2283,6 +2289,220 @@ fun TenantStatementSheet(
                                     Spacer(Modifier.width(4.dp))
                                     Text("Share Lease", style = MaterialTheme.typography.labelMedium)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // WhatsApp Configuration Section (directly editable & persisted to tenant Firestore document)
+            if (flat.tenantName.isNotBlank()) {
+                var profileCountryCode by remember(flat.id, flat.whatsappCountryCode) {
+                    mutableStateOf(flat.whatsappCountryCode.ifBlank { "+91" })
+                }
+                var profileMobileNumber by remember(flat.id, flat.whatsappNumber, flat.tenantPhone) {
+                    mutableStateOf(flat.whatsappNumber.ifBlank { flat.tenantPhone })
+                }
+                var profileConsent by remember(flat.id, flat.whatsappOptIn) {
+                    mutableStateOf(flat.whatsappOptIn)
+                }
+
+                val profileWaValidation = remember(profileMobileNumber, profileCountryCode) {
+                    WhatsAppBillingFormatter.validatePhone(profileMobileNumber, profileCountryCode)
+                }
+                val normalizedInitialCode = WhatsAppBillingFormatter.normalizeCountryCode(
+                    flat.whatsappCountryCode.ifBlank { "+91" }
+                )
+                val normalizedCurrentCode = WhatsAppBillingFormatter.normalizeCountryCode(profileCountryCode)
+                val initialNumber = flat.whatsappNumber.ifBlank { flat.tenantPhone }.trim()
+                val hasUnsavedWaChanges = normalizedCurrentCode != normalizedInitialCode ||
+                    profileMobileNumber.trim() != initialNumber ||
+                    profileConsent != flat.whatsappOptIn
+                val canSaveWaConfig = onSaveWhatsAppConfig != null &&
+                    hasUnsavedWaChanges &&
+                    (!profileConsent || profileWaValidation.valid)
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (profileConsent && profileWaValidation.valid) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tenant_profile_whatsapp_config_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Chat,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "WhatsApp Configuration",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Automated PDF rent bills & payment notifications",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (flat.whatsappOptIn && flat.validatedWhatsAppE164 != null) {
+                                    MintFixed.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            ) {
+                                Text(
+                                    text = if (flat.whatsappOptIn && flat.validatedWhatsAppE164 != null) "Active" else "Off",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (flat.whatsappOptIn && flat.validatedWhatsAppE164 != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = profileCountryCode,
+                                onValueChange = { input ->
+                                    val digits = input.filter { it.isDigit() }.take(4)
+                                    profileCountryCode = if (digits.isEmpty()) "+" else "+$digits"
+                                },
+                                label = { Text("Code") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .testTag("profile_whatsapp_country_code_input")
+                            )
+                            OutlinedTextField(
+                                value = profileMobileNumber,
+                                onValueChange = { input ->
+                                    profileMobileNumber = input.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
+                                },
+                                label = { Text("Mobile Number") },
+                                placeholder = { Text("9876543210") },
+                                singleLine = true,
+                                isError = profileMobileNumber.isNotBlank() && !profileWaValidation.valid,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_whatsapp_mobile_number_input")
+                            )
+                        }
+
+                        if (profileMobileNumber.isNotBlank() || profileConsent) {
+                            Text(
+                                text = if (profileWaValidation.valid) {
+                                    "Validated WhatsApp number: ${profileWaValidation.e164}"
+                                } else {
+                                    profileWaValidation.errorMessage
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (profileWaValidation.valid) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.testTag("profile_whatsapp_validation_label")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { profileConsent = !profileConsent }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Notification Consent",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tenant agrees to receive WhatsApp rent bills & reminders",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Switch(
+                                checked = profileConsent,
+                                onCheckedChange = { profileConsent = it },
+                                modifier = Modifier.testTag("profile_whatsapp_consent_switch")
+                            )
+                        }
+
+                        if (onSaveWhatsAppConfig != null) {
+                            Button(
+                                onClick = {
+                                    onSaveWhatsAppConfig(
+                                        normalizedCurrentCode,
+                                        profileMobileNumber.trim(),
+                                        profileConsent
+                                    )
+                                },
+                                enabled = canSaveWaConfig,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_save_whatsapp_config_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = if (hasUnsavedWaChanges) "Save WhatsApp Configuration" else "WhatsApp Configuration Saved",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                        if (onOpenWhatsAppSettings != null) {
+                            OutlinedButton(
+                                onClick = onOpenWhatsAppSettings,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_open_whatsapp_settings_screen_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Full WhatsApp Settings")
                             }
                         }
                     }

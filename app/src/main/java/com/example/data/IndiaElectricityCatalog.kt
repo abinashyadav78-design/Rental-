@@ -37,12 +37,12 @@ object IndiaElectricityCatalog {
 
     val ALL_INDIA_STANDARD = ElectricityDiscom(
         id = "ALL_INDIA_STANDARD",
-        shortName = "All-India BBPS",
-        fullName = "All-India Common Electricity Board (BBPS Standard)",
+        shortName = "All-India Standard",
+        fullName = "All-India Common Electricity Board (Standard Tariff)",
         stateName = "All India",
-        placesCovered = listOf("All States", "All Cities", "Pan India", "Universal", "BBPS"),
+        placesCovered = listOf("All States", "All Cities", "Pan India", "Universal"),
         consumerIdLabel = "Consumer / CA / USC No",
-        portalUrl = "https://paytm.com/electricity-bill-payment",
+        portalUrl = "",
         domesticSlabs = listOf(
             TariffSlab(100L, 4.00),
             TariffSlab(200L, 5.50),
@@ -1177,18 +1177,5 @@ object IndiaElectricityCatalog {
             totalBill = energy + fixedAndDuty,
             tariffCategoryLabel = "LT-1 Domestic"
         )
-    }
-
-    const val BBPS_PAYTM_URL = "https://paytm.com/electricity-bill-payment"
-    const val BBPS_AMAZON_URL = "https://www.amazon.in/hfc/bill/electricity"
-
-    /**
-     * Builds a reliable, non-403 Google search link for the selected Indian electricity board
-     * so users can always reach the live billing URL even if a direct DISCOM endpoint changes or blocks direct deep-links.
-     */
-    fun googlePortalSearchUrl(discom: ElectricityDiscom): String {
-        val rawQuery = "${discom.shortName} ${discom.stateName} electricity bill online check"
-        val encoded = java.net.URLEncoder.encode(rawQuery, "UTF-8")
-        return "https://www.google.com/search?q=$encoded"
     }
 }

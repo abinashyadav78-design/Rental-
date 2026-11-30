@@ -44,7 +44,7 @@ class AuthScreenDesignTest {
         composeTestRule.onNodeWithText("EXECUTIVE TENANCY INTELLIGENCE").assertIsDisplayed()
         composeTestRule.onNodeWithText("PRO-EDITION").assertIsDisplayed()
 
-        composeTestRule.onNodeWithText("Current Bill Auto-Fetch").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Electricity Meter & Tariff").assertIsDisplayed()
         composeTestRule.onNodeWithText("UIDAI E-Stamping").assertIsDisplayed()
         composeTestRule.onNodeWithText("256-Bit Encrypted").assertIsDisplayed()
 

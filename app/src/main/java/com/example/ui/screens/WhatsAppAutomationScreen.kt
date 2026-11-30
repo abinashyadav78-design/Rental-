@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +82,7 @@ import com.example.ui.components.AtmosphericBackdrop
 import com.example.ui.components.ElevatedLedgerCard
 import com.example.ui.components.EmeraldHeroCard
 import com.example.ui.components.FrostedHeroStatTile
+import com.example.ui.components.WhatsAppLiveTemplatePreviewCard
 import com.example.ui.components.formatInr
 import com.example.ui.theme.ErrorContainerLight
 import com.example.ui.theme.HeroGlassBorder
@@ -87,6 +91,10 @@ import com.example.ui.theme.MintFixed
 import com.example.ui.theme.OnErrorContainerLight
 import com.example.ui.theme.SoftMintBadge
 import com.example.ui.theme.SoftSlateBadge
+import com.example.ui.theme.WaStatusDeliveredAccent
+import com.example.ui.theme.WaStatusFailedAccent
+import com.example.ui.theme.WaStatusPendingAccent
+import com.example.ui.theme.WaStatusSentAccent
 
 private data class TenantAutomationRow(
     val flat: FlatUnit,
@@ -144,6 +152,7 @@ fun WhatsAppAutomationScreen(
     var tenantSearchQuery by remember { mutableStateOf("") }
 
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showTemplateConfigScreen by remember { mutableStateOf(false) }
     var showBulkConfirmDialog by remember { mutableStateOf(false) }
     var previewTarget by remember { mutableStateOf<Pair<FlatUnit, PropertyConfig>?>(null) }
     var historyTarget by remember { mutableStateOf<TenantAutomationRow?>(null) }
@@ -196,15 +205,18 @@ fun WhatsAppAutomationScreen(
         scopedMessages.count { it.deliveryStatusEnum == WhatsAppDeliveryStatus.FAILED }
     }
 
-    val tenantRows = remember(scopedFlats, scopedBills, scopedMessages, propertiesById, selectedMonth) {
-        val billsByFlat = scopedBills.associateBy { it.flatId }
+    val billsByFlatId = remember(scopedBills) {
+        scopedBills.associateBy { it.flatId }
+    }
+
+    val tenantRows = remember(scopedFlats, billsByFlatId, scopedMessages, propertiesById, selectedMonth) {
         val msgsByFlat = scopedMessages.groupBy { it.flatId }
         scopedFlats.map { flat ->
             val prop = propertiesById[flat.propertyId] ?: data.activeProperty
-            val bill = billsByFlat[flat.id]
+            val bill = billsByFlatId[flat.id]
             val tenantMsgs = msgsByFlat[flat.id].orEmpty()
             val latest = tenantMsgs.firstOrNull()
-            val breakdown = WhatsAppBillingFormatter.computeBreakdown(flat, prop, selectedMonth)
+            val breakdown = WhatsAppBillingFormatter.computeBreakdown(flat, prop, selectedMonth, bill)
             TenantAutomationRow(
                 flat = flat,
                 property = prop,
@@ -245,6 +257,18 @@ fun WhatsAppAutomationScreen(
     val targetBulkProperty = remember(selectedPropertyId, propertiesById, data.activeProperty) {
         if (selectedPropertyId == "ALL") data.activeProperty
         else propertiesById[selectedPropertyId] ?: data.activeProperty
+    }
+
+    if (showTemplateConfigScreen) {
+        WhatsAppTemplateConfigScreen(
+            config = config,
+            sampleFlat = scopedFlats.firstOrNull(),
+            sampleProperty = targetBulkProperty,
+            billingMonth = selectedMonth,
+            onSaveConfig = onSaveConfig,
+            onNavigateBack = { showTemplateConfigScreen = false }
+        )
+        return
     }
 
     AtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
@@ -305,23 +329,44 @@ fun WhatsAppAutomationScreen(
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = HeroGlassFill,
-                                    border = BorderStroke(1.dp, HeroGlassBorder),
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable { showSettingsSheet = true }
-                                        .testTag("wa_automation_settings_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Settings,
-                                            contentDescription = "Schedule & API settings",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = HeroGlassFill,
+                                        border = BorderStroke(1.dp, HeroGlassBorder),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .clickable { showTemplateConfigScreen = true }
+                                            .testTag("wa_template_variables_header_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = "Configure template variables",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = HeroGlassFill,
+                                        border = BorderStroke(1.dp, HeroGlassBorder),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .clickable { showSettingsSheet = true }
+                                            .testTag("wa_automation_settings_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Settings,
+                                                contentDescription = "Schedule & API settings",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -381,6 +426,7 @@ fun WhatsAppAutomationScreen(
                                 WhatsAppKpiTile(
                                     label = "Messages Sent",
                                     value = messagesSentCount.toString(),
+                                    indicatorColor = WaStatusSentAccent,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -391,16 +437,19 @@ fun WhatsAppAutomationScreen(
                                 WhatsAppKpiTile(
                                     label = "Delivered",
                                     value = messagesDeliveredCount.toString(),
+                                    indicatorColor = WaStatusDeliveredAccent,
                                     modifier = Modifier.weight(1f)
                                 )
                                 WhatsAppKpiTile(
                                     label = "Failed",
                                     value = messagesFailedCount.toString(),
+                                    indicatorColor = WaStatusFailedAccent,
                                     modifier = Modifier.weight(1f)
                                 )
                                 WhatsAppKpiTile(
                                     label = "Pending",
                                     value = pendingMessagesCount.toString(),
+                                    indicatorColor = WaStatusPendingAccent,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -525,7 +574,49 @@ fun WhatsAppAutomationScreen(
                                     Text("Generate Bills", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+                            OutlinedButton(
+                                onClick = { showTemplateConfigScreen = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("open_template_variables_config_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Configure Template Variables (${config.effectiveTemplateVariablesOrder.size} active)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                    }
+                }
+
+                // Live WhatsApp Message Preview with Real Firestore Tenant & Bill Data
+                if (scopedFlats.isNotEmpty()) {
+                    item(key = "wa_live_message_preview") {
+                        val previewTenants = remember(scopedFlats, propertiesById, data.activeProperty) {
+                            scopedFlats.map { flat ->
+                                flat to (propertiesById[flat.propertyId] ?: data.activeProperty)
+                            }
+                        }
+                        WhatsAppLiveTemplatePreviewCard(
+                            tenants = previewTenants,
+                            billingMonth = selectedMonth,
+                            config = config,
+                            isBusy = isBusy,
+                            onSendIndividualBill = { flat -> onSendIndividualBill(flat, selectedMonth) },
+                            onSendPaymentReminder = { flat -> onSendPaymentReminder(flat, selectedMonth) },
+                            onDownloadPdf = { flat, prop -> onDownloadPdfBill(flat, prop, selectedMonth) },
+                            onConfigureTenant = onEditTenantWhatsAppSettings,
+                            onOpenTemplateConfig = { showTemplateConfigScreen = true },
+                            billsByFlatId = billsByFlatId,
+                            onGenerateBillForTenant = { flat, prop ->
+                                onGenerateMonthlyBills(prop, listOf(flat), selectedMonth)
+                            }
+                        )
                     }
                 }
 
@@ -593,12 +684,22 @@ fun WhatsAppAutomationScreen(
                                     label = { Text("All") }
                                 )
                                 WhatsAppDeliveryStatus.entries.forEach { statusOpt ->
+                                    val optStyle = whatsAppStatusVisualStyle(statusOpt)
                                     FilterChip(
                                         selected = selectedStatusFilter == statusOpt,
                                         onClick = {
                                             selectedStatusFilter = if (selectedStatusFilter == statusOpt) null else statusOpt
                                         },
-                                        label = { Text(statusOpt.label) }
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(optStyle.accentColor)
+                                            )
+                                        },
+                                        label = { Text(statusOpt.label) },
+                                        modifier = Modifier.testTag("wa_status_filter_${statusOpt.name.lowercase()}")
                                     )
                                 }
                             }
@@ -606,22 +707,117 @@ fun WhatsAppAutomationScreen(
                     }
                 }
 
-                // Table Section Header
+                // Table Section Header + Color-Coded Status Legend
                 item(key = "wa_table_header") {
-                    Row(
+                    val deliveredRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.DELIVERED }
+                    }
+                    val readRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.READ }
+                    }
+                    val sentRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.SENT }
+                    }
+                    val acceptedRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.ACCEPTED }
+                    }
+                    val failedRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.FAILED }
+                    }
+                    val pendingRowCount = remember(tenantRows) {
+                        tenantRows.count { it.status == WhatsAppDeliveryStatus.PENDING }
+                    }
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Tenant Billing & Message Log (${filteredRows.size})",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = selectedMonth,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Tenant Billing & Message Log (${filteredRows.size})",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = selectedMonth,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("wa_status_legend_bar"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusLegendBadge(
+                                status = WhatsAppDeliveryStatus.DELIVERED,
+                                count = deliveredRowCount,
+                                selected = selectedStatusFilter == WhatsAppDeliveryStatus.DELIVERED,
+                                onClick = {
+                                    selectedStatusFilter =
+                                        if (selectedStatusFilter == WhatsAppDeliveryStatus.DELIVERED) null
+                                        else WhatsAppDeliveryStatus.DELIVERED
+                                }
+                            )
+                            if (readRowCount > 0 || selectedStatusFilter == WhatsAppDeliveryStatus.READ) {
+                                StatusLegendBadge(
+                                    status = WhatsAppDeliveryStatus.READ,
+                                    count = readRowCount,
+                                    selected = selectedStatusFilter == WhatsAppDeliveryStatus.READ,
+                                    onClick = {
+                                        selectedStatusFilter =
+                                            if (selectedStatusFilter == WhatsAppDeliveryStatus.READ) null
+                                            else WhatsAppDeliveryStatus.READ
+                                    }
+                                )
+                            }
+                            StatusLegendBadge(
+                                status = WhatsAppDeliveryStatus.SENT,
+                                count = sentRowCount,
+                                selected = selectedStatusFilter == WhatsAppDeliveryStatus.SENT,
+                                onClick = {
+                                    selectedStatusFilter =
+                                        if (selectedStatusFilter == WhatsAppDeliveryStatus.SENT) null
+                                        else WhatsAppDeliveryStatus.SENT
+                                }
+                            )
+                            if (acceptedRowCount > 0 || selectedStatusFilter == WhatsAppDeliveryStatus.ACCEPTED) {
+                                StatusLegendBadge(
+                                    status = WhatsAppDeliveryStatus.ACCEPTED,
+                                    count = acceptedRowCount,
+                                    selected = selectedStatusFilter == WhatsAppDeliveryStatus.ACCEPTED,
+                                    onClick = {
+                                        selectedStatusFilter =
+                                            if (selectedStatusFilter == WhatsAppDeliveryStatus.ACCEPTED) null
+                                            else WhatsAppDeliveryStatus.ACCEPTED
+                                    }
+                                )
+                            }
+                            StatusLegendBadge(
+                                status = WhatsAppDeliveryStatus.FAILED,
+                                count = failedRowCount,
+                                selected = selectedStatusFilter == WhatsAppDeliveryStatus.FAILED,
+                                onClick = {
+                                    selectedStatusFilter =
+                                        if (selectedStatusFilter == WhatsAppDeliveryStatus.FAILED) null
+                                        else WhatsAppDeliveryStatus.FAILED
+                                }
+                            )
+                            StatusLegendBadge(
+                                status = WhatsAppDeliveryStatus.PENDING,
+                                count = pendingRowCount,
+                                selected = selectedStatusFilter == WhatsAppDeliveryStatus.PENDING,
+                                onClick = {
+                                    selectedStatusFilter =
+                                        if (selectedStatusFilter == WhatsAppDeliveryStatus.PENDING) null
+                                        else WhatsAppDeliveryStatus.PENDING
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -717,7 +913,13 @@ fun WhatsAppAutomationScreen(
             templateName = config.billTemplateName,
             onDownloadPdf = { onDownloadPdfBill(flat, prop, selectedMonth) },
             onSendIndividualBill = { onSendIndividualBill(flat, selectedMonth) },
-            onDismiss = { previewTarget = null }
+            onDismiss = { previewTarget = null },
+            config = config,
+            onSendPaymentReminder = { onSendPaymentReminder(flat, selectedMonth) },
+            billRecord = billsByFlatId[flat.id],
+            onGenerateBillForTenant = {
+                onGenerateMonthlyBills(prop, listOf(flat), selectedMonth)
+            }
         )
     }
 
@@ -755,7 +957,10 @@ private fun TenantWhatsAppRowCard(
         maxOf(latest?.sentAtMillis ?: 0L, latest?.failedAtMillis ?: 0L)
     )
 
+    val statusStyle = whatsAppStatusVisualStyle(row.status)
+
     ElevatedLedgerCard(
+        accentColor = statusStyle.accentColor,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("wa_tenant_row_${flat.id}")
@@ -764,7 +969,7 @@ private fun TenantWhatsAppRowCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Row 1: Tenant Name, Unit, Property, and Message Status Pill
+            // Row 1: Tenant Name, Unit, Property, and Color-Coded Message Status Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -788,15 +993,23 @@ private fun TenantWhatsAppRowCard(
                 )
             }
 
-            // Row 2: Structured Table Columns (Mobile | Bill Month | Bill Amount | Sent Date)
+            // Row 2: Structured Table Columns (Mobile | Bill Month | Bill Amount | Message Status & Sent Date)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (row.status == WhatsAppDeliveryStatus.FAILED) {
+                        statusStyle.borderColor.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1.2f)) {
@@ -818,8 +1031,41 @@ private fun TenantWhatsAppRowCard(
                             )
                         }
                         Column(modifier = Modifier.weight(0.9f)) {
-                            Text("Sent Date", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                            Text(sentDateLabel, style = MaterialTheme.typography.labelMedium)
+                            Text("Message Status", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(statusStyle.accentColor)
+                                )
+                                Text(
+                                    text = row.status.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = statusStyle.contentColor
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Sent Date: $sentDateLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (latest != null) {
+                            Text(
+                                text = latest.messageTypeEnum.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = statusStyle.contentColor
+                            )
                         }
                     }
                 }
@@ -974,9 +1220,57 @@ private fun TenantWhatsAppRowCard(
 }
 
 @Composable
+private fun StatusLegendBadge(
+    status: WhatsAppDeliveryStatus,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val style = whatsAppStatusVisualStyle(status)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) style.accentColor else style.containerColor,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) style.accentColor else style.borderColor
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .testTag("wa_legend_${status.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Color.White else style.accentColor)
+            )
+            Icon(
+                imageVector = style.icon,
+                contentDescription = null,
+                tint = if (selected) Color.White else style.contentColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = "${status.label} ($count)",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (selected) Color.White else style.contentColor
+            )
+        }
+    }
+}
+
+@Composable
 private fun WhatsAppKpiTile(
     label: String,
     value: String,
+    indicatorColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
     FrostedHeroStatTile(modifier = modifier) {
@@ -986,13 +1280,26 @@ private fun WhatsAppKpiTile(
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (indicatorColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(indicatorColor)
+                    )
+                }
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,

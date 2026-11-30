@@ -194,8 +194,9 @@ class FreshLedgerRobolectricTest {
     }
 
     @Test
-    fun `bills whatsapp screen disables batch dispatch when no tenants exist`() {
+    fun `bills whatsapp screen displays auto generate bills button and opens schedule sheet on click`() {
         val data = freshDashboardData()
+        var sheetOpened = false
 
         composeTestRule.setContent {
             RentLedgerTheme {
@@ -206,23 +207,18 @@ class FreshLedgerRobolectricTest {
                     onOpenNewCycleModal = {},
                     onSyncAllUscs = {},
                     onDispatchBill = { _, _ -> },
-                    onDispatchAllPending = {},
                     onOpenTsspdclModal = {},
-                    onViewDispatchReceipt = {}
+                    onViewDispatchReceipt = {},
+                    onOpenAutoGenerateSheet = { sheetOpened = true }
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("bills_whatsapp_list")
-            .performScrollToNode(hasText("Last sync: Not synced yet • No USC meters added"))
-        composeTestRule.onNodeWithText(
-            "Last sync: Not synced yet • No USC meters added"
-        ).assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("bills_whatsapp_list")
-            .performScrollToNode(hasText("Add Tenants to Dispatch Bills"))
-        composeTestRule.onNodeWithText("Add Tenants to Dispatch Bills").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("bills_auto_generate_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(sheetOpened)
     }
 
     @Test

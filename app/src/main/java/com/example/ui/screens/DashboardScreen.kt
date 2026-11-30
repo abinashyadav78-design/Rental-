@@ -30,12 +30,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Card
@@ -74,15 +75,13 @@ import com.example.ui.RentLedgerDashboardData
 import com.example.ui.RentLedgerViewModel
 import com.example.ui.components.AnimatedGradientProgressBar
 import com.example.ui.components.AtmosphericBackdrop
+import com.example.ui.components.DashboardAccordionCard
 import com.example.ui.components.ElevatedLedgerCard
 import com.example.ui.components.EmeraldHeroCard
 import com.example.ui.components.FrostedHeroStatTile
-import com.example.ui.components.aiSurfaceBrush
 import com.example.ui.components.emeraldHeroBrush
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AiAccentIndigo
-import com.example.ui.theme.AiBadgeBg
-import com.example.ui.theme.AiBorderGlow
 import com.example.ui.theme.HeroGlassFill
 import com.example.ui.theme.HeroGlowMint
 import com.example.ui.theme.MintFixed
@@ -116,6 +115,10 @@ fun DashboardScreen(
     onOpenTenantCategory: (UnitCategory) -> Unit = {}
 ) {
     var showMonthMenu by remember { mutableStateOf(false) }
+    var categoryExpanded by remember { mutableStateOf(true) }
+    var urgentExpanded by remember { mutableStateOf(true) }
+    var cashFlowExpanded by remember { mutableStateOf(false) }
+    var maintenanceExpanded by remember { mutableStateOf(true) }
     val activeMonthLabel = if (data.showAllCycles) RentLedgerViewModel.ALL_CYCLES_LABEL else data.activeProperty.cycleMonth
     val urgentFlats = remember(data.flats) {
         data.flats.filter { it.flatStatusEnum != FlatStatus.VACANT && !it.isRentSettled }
@@ -165,7 +168,7 @@ fun DashboardScreen(
                                     )
                                     Text(
                                         text = activeMonthLabel,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Icon(
@@ -203,7 +206,7 @@ fun DashboardScreen(
                                         Text(
                                             text = "+ Generate Next Cycle Bills",
                                             color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.Bold
                                         )
                                     },
                                     onClick = {
@@ -232,7 +235,7 @@ fun DashboardScreen(
                                 )
                                 Text(
                                     text = if (data.showAllCycles) "All Cycles" else "Active Cycle",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = OnMintFixed
                                 )
                             }
@@ -269,7 +272,7 @@ fun DashboardScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = data.activeProperty.subTitle,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -342,8 +345,8 @@ fun DashboardScreen(
                             ) {
                                 Text(
                                     text = "Net Balance In-Hand",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MintFixed.copy(alpha = 0.9f)
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MintFixed.copy(alpha = 0.95f)
                                 )
                                 Surface(
                                     shape = CircleShape,
@@ -404,8 +407,8 @@ fun DashboardScreen(
                                         ) {
                                             Text(
                                                 text = "Collected",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MintFixed.copy(alpha = 0.9f)
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MintFixed.copy(alpha = 0.95f)
                                             )
                                             Box(
                                                 modifier = Modifier
@@ -425,7 +428,7 @@ fun DashboardScreen(
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             text = formatInr(data.totalCollected),
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                             color = Color.White
                                         )
                                         val paidUnitsSubtitle = when {
@@ -456,7 +459,7 @@ fun DashboardScreen(
                                         ) {
                                             Text(
                                                 text = "Expenses",
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = PeachTertiaryFixed.copy(alpha = 0.95f)
                                             )
                                             Box(
@@ -477,7 +480,7 @@ fun DashboardScreen(
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             text = "-${formatInr(data.totalExpenses)}",
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                             color = Color.White
                                         )
                                         Text(
@@ -508,7 +511,7 @@ fun DashboardScreen(
                                         ) {
                                             Text(
                                                 text = "Total Amount (Flats + Shops)",
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = MintFixed.copy(alpha = 0.95f)
                                             )
                                             Text(
@@ -522,7 +525,7 @@ fun DashboardScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             text = formatInr(data.totalExpectedAmount),
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                             color = Color.White,
                                             modifier = Modifier.testTag("dashboard_total_expected_amount")
                                         )
@@ -547,12 +550,12 @@ fun DashboardScreen(
                                         } else {
                                             "Rent Target: Not configured"
                                         },
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White
                                     )
                                     Text(
                                         text = "${formatInr(data.pendingRentTotal)} pending (${data.pendingFlatsCount} $pendingUnitNoun)",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = PeachTertiaryFixed
                                     )
                                 }
@@ -604,243 +607,6 @@ fun DashboardScreen(
                     }
                 }
 
-                // Residential & Commercial Shops Collection Breakdown Card
-                item {
-                    ElevatedLedgerCard(
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("dashboard_category_collection_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Collection by Category",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (data.totalExpectedAmount > 0L) {
-                                            "Total ${formatInr(data.totalExpectedAmount)} (${data.residentialOccupiedCount} flats + ${data.commercialOccupiedCount} shops)"
-                                        } else {
-                                            "Residential flats & commercial shops summary"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MintFixed
-                                ) {
-                                    Text(
-                                        text = formatInr(data.totalCollected),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = OnMintFixed,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // Residential Collection Tile
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onOpenTenantCategory(UnitCategory.RESIDENTIAL) }
-                                        .testTag("dashboard_residential_collection_tile")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(SoftMintBadge),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Apartment,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = "Residential",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = formatInr(data.residentialCollected),
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Total: ${formatInr(data.residentialExpectedAmount)}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.testTag("dashboard_residential_total_text")
-                                        )
-                                        Text(
-                                            text = if (data.residentialPending > 0L) {
-                                                "${formatInr(data.residentialPending)} due • ${data.residentialCount} flats"
-                                            } else {
-                                                "${data.residentialPaidCount}/${data.residentialOccupiedCount} paid • ${data.residentialCount} flats"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                // Commercial Shops Collection Tile
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onOpenTenantCategory(UnitCategory.COMMERCIAL) }
-                                        .testTag("dashboard_commercial_collection_tile")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(SoftLavenderBadge),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Storefront,
-                                                    contentDescription = null,
-                                                    tint = OnSoftLavenderBadge,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = "Commercial",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = formatInr(data.commercialCollected),
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = AiAccentIndigo
-                                        )
-                                        Text(
-                                            text = "Total: ${formatInr(data.commercialExpectedAmount)}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.testTag("dashboard_commercial_total_text")
-                                        )
-                                        Text(
-                                            text = if (data.commercialPending > 0L) {
-                                                "${formatInr(data.commercialPending)} due • ${data.commercialCount} shops"
-                                            } else {
-                                                "${data.commercialPaidCount}/${data.commercialOccupiedCount} paid • ${data.commercialCount} shops"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (data.totalCollected > 0L) {
-                                val resPct = ((data.residentialCollected * 100L) / data.totalCollected).toInt().coerceIn(0, 100)
-                                val comPct = 100 - resPct
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(7.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    ) {
-                                        if (resPct > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(resPct.toFloat())
-                                                    .fillMaxSize()
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                            )
-                                        }
-                                        if (comPct > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(comPct.toFloat())
-                                                    .fillMaxSize()
-                                                    .background(AiAccentIndigo)
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Residential $resPct%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Commercial Shops $comPct%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = AiAccentIndigo
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // 3 Quick Actions Row
                 item {
                     Row(
@@ -886,335 +652,479 @@ fun DashboardScreen(
                     }
                 }
 
-                // Urgent Collections Card
+                // 1. Accordion: Collection by Category (Residential & Commercial)
                 item {
-                    ElevatedLedgerCard(
-                        accentColor = if (urgentFlats.isNotEmpty()) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primary
+                    DashboardAccordionCard(
+                        title = "Collection by Category",
+                        subtitle = if (data.totalExpectedAmount > 0L) {
+                            "${data.residentialOccupiedCount} flats + ${data.commercialOccupiedCount} shops"
+                        } else {
+                            "Residential & commercial summary"
+                        },
+                        icon = Icons.Rounded.PieChart,
+                        iconBg = SoftMintBadge,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        highlightText = formatInr(data.totalCollected),
+                        highlightBg = MintFixed,
+                        highlightTextColor = OnMintFixed,
+                        expanded = categoryExpanded,
+                        onToggle = { categoryExpanded = !categoryExpanded },
+                        headerTag = "dashboard_category_accordion_header",
+                        modifier = Modifier.testTag("dashboard_category_collection_card")
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            // Residential Collection Tile
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenTenantCategory(UnitCategory.RESIDENTIAL) }
+                                    .testTag("dashboard_residential_collection_tile")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(SoftMintBadge),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Apartment,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Residential",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = formatInr(data.residentialCollected),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "Urgent Collections",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        text = "Total: ${formatInr(data.residentialExpectedAmount)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("dashboard_residential_total_text")
+                                    )
+                                    Text(
+                                        text = if (data.residentialPending > 0L) {
+                                            "${formatInr(data.residentialPending)} due • ${data.residentialCount} flats"
+                                        } else {
+                                            "${data.residentialPaidCount}/${data.residentialOccupiedCount} paid • ${data.residentialCount} flats"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (data.residentialPending > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Commercial Shops Collection Tile
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenTenantCategory(UnitCategory.COMMERCIAL) }
+                                    .testTag("dashboard_commercial_collection_tile")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(SoftLavenderBadge),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Storefront,
+                                                contentDescription = null,
+                                                tint = OnSoftLavenderBadge,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Commercial",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = formatInr(data.commercialCollected),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = AiAccentIndigo
+                                    )
+                                    Text(
+                                        text = "Total: ${formatInr(data.commercialExpectedAmount)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("dashboard_commercial_total_text")
+                                    )
+                                    Text(
+                                        text = if (data.commercialPending > 0L) {
+                                            "${formatInr(data.commercialPending)} due • ${data.commercialCount} shops"
+                                        } else {
+                                            "${data.commercialPaidCount}/${data.commercialOccupiedCount} paid • ${data.commercialCount} shops"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (data.commercialPending > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (data.totalCollected > 0L) {
+                            val resPct = ((data.residentialCollected * 100L) / data.totalCollected).toInt().coerceIn(0, 100)
+                            val comPct = 100 - resPct
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                ) {
+                                    if (resPct > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(resPct.toFloat())
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.primary)
+                                        )
+                                    }
+                                    if (comPct > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(comPct.toFloat())
+                                                .fillMaxSize()
+                                                .background(AiAccentIndigo)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Residential $resPct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Commercial Shops $comPct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = AiAccentIndigo
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Accordion: Urgent Collections
+                item {
+                    val hasUrgent = urgentFlats.isNotEmpty()
+                    DashboardAccordionCard(
+                        title = "Urgent Collections",
+                        subtitle = if (hasUrgent) {
+                            "${formatInr(data.pendingRentTotal)} pending across ${urgentFlats.size} tenant(s)"
+                        } else if (data.flats.isEmpty()) {
+                            "Add your first tenant to start tracking"
+                        } else {
+                            "All dues settled for $activeMonthLabel"
+                        },
+                        icon = Icons.Rounded.NotificationsActive,
+                        iconBg = if (hasUrgent) PeachTertiaryFixed else SoftMintBadge,
+                        iconTint = if (hasUrgent) OnPeachTertiaryFixed else MaterialTheme.colorScheme.primary,
+                        accentColor = if (hasUrgent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        highlightText = if (hasUrgent) "${urgentFlats.size} Due" else "All Paid",
+                        highlightBg = if (hasUrgent) PeachTertiaryFixed else MintFixed,
+                        highlightTextColor = if (hasUrgent) OnPeachTertiaryFixed else OnMintFixed,
+                        expanded = urgentExpanded,
+                        onToggle = { urgentExpanded = !urgentExpanded },
+                        headerTag = "dashboard_urgent_accordion_header",
+                        headerAction = if (hasUrgent) {
+                            {
+                                TextButton(
+                                    onClick = onNotifyAllPending,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.testTag("notify_all_button")
+                                ) {
+                                    Text(
+                                        text = "Notify All",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else null
+                    ) {
+                        if (data.flats.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "No tenants added yet",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
+                                    Text(
+                                        text = "Add your first flat or tenant to begin tracking monthly rent and pending collections.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = PeachTertiaryFixed
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(onClick = onOpenAddFlat)
+                                            .testTag("dashboard_add_first_flat_button")
                                     ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Add First Flat / Tenant",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (urgentFlats.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MintFixed.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "All tenant dues are settled for this cycle!",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = OnMintFixed,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        } else {
+                            urgentFlats.take(3).forEach { flat ->
+                                UrgentCollectionRow(
+                                    flat = flat,
+                                    onClickRow = { onOpenReceiveRent(flat) },
+                                    onSendClick = { onSendReminder(flat) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Accordion: Recent Cash Flow
+                item {
+                    DashboardAccordionCard(
+                        title = "Recent Cash Flow",
+                        subtitle = if (data.cashFlows.isNotEmpty()) {
+                            "Latest rent inflows & paid expenses"
+                        } else {
+                            "No transactions recorded for $activeMonthLabel"
+                        },
+                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                        iconBg = SoftMintBadge,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        highlightText = "${data.cashFlows.size} Entries",
+                        highlightBg = SoftMintBadge,
+                        highlightTextColor = MaterialTheme.colorScheme.primary,
+                        expanded = cashFlowExpanded,
+                        onToggle = { cashFlowExpanded = !cashFlowExpanded },
+                        headerTag = "dashboard_cashflow_accordion_header"
+                    ) {
+                        if (data.cashFlows.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No cash flow entries recorded for $activeMonthLabel yet. Rent settlements and expenses appear here automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        } else {
+                            data.cashFlows.take(5).forEachIndexed { idx, entry ->
+                                CashFlowRow(
+                                    entry = entry,
+                                    onClick = { onOpenCashFlowDetail(entry) }
+                                )
+                                if (idx < data.cashFlows.take(5).lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        thickness = 1.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = onNavigateToExpenses,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_view_ledger_button")
+                            ) {
+                                Text(
+                                    text = "View Ledger",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Accordion: Maintenance & Repairs
+                item {
+                    val activeRepairs = data.maintenanceRequests.filter { !it.isResolved }
+                    val hasRepairs = activeRepairs.isNotEmpty()
+                    DashboardAccordionCard(
+                        title = "Maintenance & Repairs",
+                        subtitle = if (hasRepairs) {
+                            "${activeRepairs.size} open ticket(s) needing attention"
+                        } else {
+                            "Plumbing, electrical & flat repair tracker"
+                        },
+                        icon = Icons.Rounded.Build,
+                        iconBg = PeachTertiaryFixed,
+                        iconTint = OnPeachTertiaryFixed,
+                        accentColor = if (hasRepairs) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        highlightText = "${activeRepairs.size} Open",
+                        highlightBg = if (hasRepairs) PeachTertiaryFixed else MintFixed,
+                        highlightTextColor = if (hasRepairs) OnPeachTertiaryFixed else OnMintFixed,
+                        expanded = maintenanceExpanded,
+                        onToggle = { maintenanceExpanded = !maintenanceExpanded },
+                        headerTag = "dashboard_maintenance_accordion_header",
+                        modifier = Modifier.testTag("dashboard_maintenance_card")
+                    ) {
+                        if (activeRepairs.isEmpty()) {
+                            Text(
+                                text = if (data.resolvedMaintenanceCount > 0) {
+                                    "All ${data.resolvedMaintenanceCount} repair ticket(s) resolved. Log a new issue anytime."
+                                } else {
+                                    "Track plumbing, electrical, or flat repairs and mark them resolved."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            activeRepairs.take(2).forEach { req ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onNavigateToMaintenance)
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${urgentFlats.size} Tenants",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = req.title,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${req.categoryEnum.label} • ${req.unitLabel}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(shape = CircleShape, color = PeachTertiaryFixed) {
+                                        Text(
+                                            text = req.statusEnum.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = OnPeachTertiaryFixed,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
-
-                                if (urgentFlats.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = onNotifyAllPending,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        modifier = Modifier.testTag("notify_all_button")
-                                    ) {
-                                        Text(
-                                            text = "Notify All",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (data.flats.isEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "No tenants added yet",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Add your first flat or tenant to begin tracking monthly rent and pending collections.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(onClick = onOpenAddFlat)
-                                                .testTag("dashboard_add_first_flat_button")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Add,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = "Add First Flat / Tenant",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onPrimary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (urgentFlats.isEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MintFixed.copy(alpha = 0.5f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "All tenant dues are settled for this cycle!",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = OnMintFixed,
-                                        modifier = Modifier.padding(14.dp)
-                                    )
-                                }
-                            } else {
-                                urgentFlats.take(3).forEach { flat ->
-                                    UrgentCollectionRow(
-                                        flat = flat,
-                                        onClickRow = { onOpenReceiveRent(flat) },
-                                        onSendClick = { onSendReminder(flat) }
-                                    )
-                                }
                             }
                         }
-                    }
-                }
 
-                // Recent Cash Flow Card
-                item {
-                    ElevatedLedgerCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(SoftMintBadge),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "Recent Cash Flow",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-
-                                TextButton(
-                                    onClick = onNavigateToExpenses,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                ) {
-                                    Text(
-                                        text = "View Ledger",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-
-                            if (data.cashFlows.isEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "No cash flow entries recorded for $activeMonthLabel yet. Rent settlements and expenses appear here automatically.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(14.dp)
-                                    )
-                                }
-                            } else {
-                                data.cashFlows.take(5).forEachIndexed { idx, entry ->
-                                    CashFlowRow(
-                                        entry = entry,
-                                        onClick = { onOpenCashFlowDetail(entry) }
-                                    )
-                                    if (idx < data.cashFlows.take(5).lastIndex) {
-                                        HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
-                                            thickness = 1.dp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Maintenance & Repairs Summary Card
-                item {
-                    val activeRepairs = data.maintenanceRequests.filter { !it.isResolved }
-                    ElevatedLedgerCard(
-                        modifier = Modifier.testTag("dashboard_maintenance_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(PeachTertiaryFixed),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Build,
-                                            contentDescription = null,
-                                            tint = OnPeachTertiaryFixed,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "Maintenance & Repairs",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (activeRepairs.isNotEmpty()) PeachTertiaryFixed else MintFixed
-                                    ) {
-                                        Text(
-                                            text = "${activeRepairs.size} Open",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (activeRepairs.isNotEmpty()) OnPeachTertiaryFixed else OnMintFixed,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-
-                                TextButton(
-                                    onClick = onNavigateToMaintenance,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.testTag("dashboard_view_repairs_button")
-                                ) {
-                                    Text(
-                                        text = "Manage",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-
-                            if (activeRepairs.isEmpty()) {
-                                Text(
-                                    text = if (data.resolvedMaintenanceCount > 0) {
-                                        "All ${data.resolvedMaintenanceCount} repair ticket(s) resolved. Log a new issue anytime."
-                                    } else {
-                                        "Track plumbing, electrical, or flat repairs and mark them resolved."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                activeRepairs.take(2).forEach { req ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable(onClick = onNavigateToMaintenance)
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = req.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${req.categoryEnum.label} • ${req.unitLabel}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Surface(shape = CircleShape, color = PeachTertiaryFixed) {
-                                            Text(
-                                                text = req.statusEnum.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = OnPeachTertiaryFixed,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClick = onOpenAddMaintenance)
                                     .testTag("dashboard_log_repair_button")
@@ -1233,10 +1143,26 @@ fun DashboardScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = "Log Repair Request",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+
+                            TextButton(
+                                onClick = onNavigateToMaintenance,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_view_repairs_button")
+                            ) {
+                                Text(
+                                    text = "Manage",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -1434,23 +1360,17 @@ private fun UrgentCollectionRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = formatInr(flat.effectivePendingAmount),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.errorContainer
-                    ) {
-                        Text(
-                            text = "Rent Pending",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
+                    Text(
+                        text = "Due",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
                 Box(
                     modifier = Modifier

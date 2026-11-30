@@ -13,16 +13,18 @@ import {
 } from "./config.js";
 import {
   generateMonthlyBillsForUser,
-  processMetaWebhookStatuses,
   runScheduledBillingForUser,
   sendBulkNotificationsForUser,
   sendWhatsAppNotificationForFlat,
 } from "./billingService.js";
+import { createWhatsAppWebhookHandler } from "./webhookHandler.js";
+import { MetaWhatsAppClient } from "./whatsappClient.js";
 import {
-  MetaWhatsAppClient,
-  safeEqualStrings,
-  verifyMetaWebhookSignature,
-} from "./whatsappClient.js";
+  FIRST_OF_MONTH_CRON,
+  createTriggerMonthlyCycleBillsHandler,
+  runFirstOfMonthScheduledBilling,
+  validateManualBillRequestBody,
+} from "./monthlyBillScheduler.js";
 
 // Server-side Firebase Secret Manager definitions (NEVER exposed to Android/client)
 const WHATSAPP_ACCESS_TOKEN = defineSecret("WHATSAPP_ACCESS_TOKEN");
@@ -56,6 +58,10 @@ const serverTimestamp = () => FieldValue.serverTimestamp();
  * are strictly scoped to `/users/{uid}/...`.
  */
 async function authenticateAdminRequest(req, res) {
+  if (typeof res.set === "function") {
+    res.set("Cache-Control", "no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+  }
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method Not Allowed. Use POST." });
     return null;
@@ -66,12 +72,12 @@ async function authenticateAdminRequest(req, res) {
     return null;
   }
   const idToken = authHeader.slice("Bearer ".length).trim();
-  if (!idToken) {
-    res.status(401).json({ error: "Empty Firebase ID token." });
+  if (!idToken || idToken.length > 4096) {
+    res.status(401).json({ error: "Invalid Firebase ID token." });
     return null;
   }
   try {
-    const decoded = await getAuth(app).verifyIdToken(idToken);
+    const decoded = await getAuth(app).verifyIdToken(idToken, true);
     return decoded.uid;
   } catch (_err) {
     res.status(401).json({ error: "Invalid or expired Firebase ID token." });
@@ -284,66 +290,62 @@ export const generateMonthlyBillsNow = onRequest(
   async (req, res) => {
     const uid = await authenticateAdminRequest(req, res);
     if (!uid) return;
+    const validation = validateManualBillRequestBody(req.body);
+    if (!validation.valid) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
     try {
-      const { propertyId, billingMonth } = req.body || {};
       const result = await generateMonthlyBillsForUser({
         db,
         userId: uid,
-        propertyId: propertyId || null,
-        billingMonthInput: billingMonth || "",
+        propertyId: validation.propertyId,
+        billingMonthInput: validation.billingMonth,
         serverTimestamp,
       });
       res.status(200).json(result);
-    } catch (err) {
-      res.status(400).json({ error: err?.message || "Failed to generate monthly bills." });
+    } catch (_err) {
+      res.status(400).json({ error: "Failed to generate monthly bills." });
     }
   }
 );
 
 /**
+ * 7b. Secure authenticated on-demand trigger for full monthly cycle bill rollover
+ * (updates occupied flat dues/advances + writes deterministic monthlyBills + audit run log)
+ * with transactional duplicate-billing prevention scoped strictly to the signed-in owner.
+ */
+export const triggerMonthlyCycleBills = onRequest(
+  {
+    region: DEFAULT_REGION,
+    cors: false,
+    timeoutSeconds: 120,
+    memory: "256MiB",
+  },
+  createTriggerMonthlyCycleBillsHandler({
+    db,
+    authenticateRequest: authenticateAdminRequest,
+    serverTimestamp,
+  })
+);
+
+/**
  * 8. Official Meta WhatsApp Cloud API Webhook endpoint (GET verification + POST delivery status).
  */
+const handleWhatsAppWebhook = createWhatsAppWebhookHandler({
+  db,
+  getAppSecret: () => WHATSAPP_APP_SECRET.value(),
+  getVerifyToken: () => WHATSAPP_VERIFY_TOKEN.value(),
+  serverTimestamp,
+});
+
 export const whatsappWebhook = onRequest(
   {
     region: DEFAULT_REGION,
     cors: false,
     secrets: [WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN],
   },
-  async (req, res) => {
-    if (req.method === "GET") {
-      const mode = String(req.query["hub.mode"] || "");
-      const token = String(req.query["hub.verify_token"] || "");
-      const challenge = String(req.query["hub.challenge"] || "");
-      if (mode === "subscribe" && safeEqualStrings(token, WHATSAPP_VERIFY_TOKEN.value())) {
-        res.status(200).send(challenge);
-        return;
-      }
-      res.status(403).send("Forbidden");
-      return;
-    }
-
-    if (req.method === "POST") {
-      const signature = req.headers["x-hub-signature-256"];
-      const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), "utf8");
-      if (!verifyMetaWebhookSignature(rawBody, signature, WHATSAPP_APP_SECRET.value())) {
-        res.status(401).json({ error: "Invalid X-Hub-Signature-256 signature." });
-        return;
-      }
-      try {
-        const result = await processMetaWebhookStatuses({
-          db,
-          webhookPayload: req.body,
-          serverTimestamp,
-        });
-        res.status(200).json({ ok: true, ...result });
-      } catch (err) {
-        res.status(500).json({ error: err?.message || "Webhook processing failed." });
-      }
-      return;
-    }
-
-    res.status(405).send("Method Not Allowed");
-  }
+  handleWhatsAppWebhook
 );
 
 /**
@@ -377,8 +379,40 @@ export const scheduledWhatsAppBillingJob = onSchedule(
           serverTimestamp,
         });
       } catch (err) {
-        console.error(`[scheduledWhatsAppBillingJob] Error for user ${userId}:`, err?.message);
+        console.error(
+          `[scheduledWhatsAppBillingJob] Error for user (code=${String(err?.code || "ERR").slice(0, 40)})`
+        );
       }
     }
+  }
+);
+
+/**
+ * 10. Dedicated 1st-of-Month Automated Monthly Cycle Bill Generator (00:05 IST on day 1 of every month).
+ *
+ * Security & Reliability Guarantees:
+ * - Invoked exclusively by Google Cloud Scheduler IAM (not publicly accessible via HTTP).
+ * - Requires zero third-party/WhatsApp secrets to execute.
+ * - Uses transactional server-only locks (`monthlyBillGenerationRuns/{monthKey}_{userId}_{propertyId}`)
+ *   and property cycle checks so retries never double-bill any tenant.
+ * - Enforces strict owner-to-property/flat isolation and writes sanitized owner-readable
+ *   audit summaries to `users/{userId}/billGenerationRuns/{monthKey}_{propertyId}`.
+ */
+export const scheduledMonthlyBillGeneration = onSchedule(
+  {
+    region: DEFAULT_REGION,
+    schedule: FIRST_OF_MONTH_CRON,
+    timeZone: DEFAULT_TIMEZONE,
+    retryCount: 0,
+    maxInstances: 1,
+    timeoutSeconds: 540,
+    memory: "512MiB",
+  },
+  async () => {
+    const summary = await runFirstOfMonthScheduledBilling({
+      db,
+      serverTimestamp,
+    });
+    console.info("[scheduledMonthlyBillGeneration] Summary:", JSON.stringify(summary));
   }
 );

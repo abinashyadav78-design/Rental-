@@ -130,8 +130,12 @@ object RentBillPdfGenerator {
             }
 
             drawLineItem("Monthly Rent", breakdown.monthlyRent)
-            drawLineItem("Electricity Charges (${flat.unitsConsumed} units)", breakdown.electricity)
-            drawLineItem("Maintenance (Water + Common Area)", breakdown.maintenance)
+            if (breakdown.electricity > 0L) {
+                drawLineItem("Common Electricity (Residential)", breakdown.electricity)
+            }
+            if (breakdown.maintenance > 0L) {
+                drawLineItem("Water / Maintenance", breakdown.maintenance)
+            }
             drawLineItem("Previous Balance", breakdown.previousBalance)
 
             y += 8f

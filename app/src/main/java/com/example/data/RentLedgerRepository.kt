@@ -5,6 +5,8 @@ import com.example.R
 import com.example.data.model.BillDispatchStatus
 import com.example.data.model.CashFlowEntry
 import com.example.data.model.CommonBillTargetScope
+import com.example.data.model.DEFAULT_TEMPLATE_VARIABLE_DEFAULTS
+import com.example.data.model.DEFAULT_TEMPLATE_VARIABLE_LABELS
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.ExpenseEntry
 import com.example.data.model.FlatStatus
@@ -17,10 +19,13 @@ import com.example.data.model.MonthlyBillRecord
 import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
 import com.example.data.model.UnitCategory
+import com.example.data.model.UserAccountProfile
 import com.example.data.model.WhatsAppAutomationConfig
 import com.example.data.model.WhatsAppBillingFormatter
 import com.example.data.model.WhatsAppMessageLog
 import com.example.data.model.currentCycleMonthLabel
+import com.example.notifications.DiscomMessageType
+import com.example.notifications.PendingDiscomSmsEvent
 import com.example.notifications.RentDueCalculator
 import com.example.util.RentBillPdfGenerator
 import com.google.firebase.auth.FirebaseAuth
@@ -54,6 +59,81 @@ class RentLedgerRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
         check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user access." }
         return uid
+    }
+
+    fun observeUserProfile(userId: String): Flow<UserAccountProfile?> =
+        db.collection("users").document(userId)
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.exists()) {
+                    snapshot.toObject(
+                        UserAccountProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+            }
+
+    suspend fun syncUserProfileOnLogin(
+        userId: String,
+        email: String?,
+        displayName: String?,
+        photoUrl: String?,
+        authCreationTimestampMillis: Long?
+    ): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val userRef = db.collection("users").document(uid)
+            val nowMillis = System.currentTimeMillis()
+            val safeEmail = email.orEmpty().trim().lowercase(Locale.ENGLISH).take(160)
+            val safeName = displayName.orEmpty().trim().take(100)
+            val safePhoto = photoUrl.orEmpty().trim().take(500)
+            val dayOneMillis = authCreationTimestampMillis
+                ?.takeIf { it > 0L && it <= nowMillis }
+                ?: nowMillis
+
+            val existingSnap = userRef.get().await()
+            if (!existingSnap.exists()) {
+                userRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to safeEmail,
+                        "displayName" to safeName,
+                        "photoUrl" to safePhoto,
+                        "registeredAtMillis" to dayOneMillis,
+                        "lastLoginAtMillis" to nowMillis,
+                        "loginCount" to 1L,
+                        "registeredAt" to FieldValue.serverTimestamp(),
+                        "lastLoginAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val existingEmail = existingSnap.getString("email").orEmpty()
+                val existingName = existingSnap.getString("displayName").orEmpty()
+                val existingPhoto = existingSnap.getString("photoUrl").orEmpty()
+                userRef.update(
+                    mapOf(
+                        "email" to safeEmail.ifBlank { existingEmail },
+                        "displayName" to safeName.ifBlank { existingName },
+                        "photoUrl" to safePhoto.ifBlank { existingPhoto },
+                        "lastLoginAtMillis" to nowMillis,
+                        "loginCount" to FieldValue.increment(1L),
+                        "lastLoginAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
     }
 
     fun observeProperties(userId: String): Flow<List<PropertyConfig>> =
@@ -436,6 +516,10 @@ class RentLedgerRepository(
                     "idVerified" to false,
                     "autoDebit" to false,
                     "commonElectricityAmount" to 0L,
+                    "electricityBillPaid" to false,
+                    "electricityBillDueDate" to "",
+                    "electricityPaymentDetail" to "",
+                    "electricityLastUpdatedMillis" to 0L,
                     "avatarKey" to "",
                     "aadhaarNumber" to "",
                     "aadhaarDocName" to "",
@@ -563,8 +647,12 @@ class RentLedgerRepository(
                     existingDoc?.electricityBillAmount ?: 0L
                 }
                 val updatedWater = if (isVacant) 0L else (waterBillAmount ?: existingDoc?.waterBillAmount ?: 0L).coerceIn(0L, 1_000_000L)
-                val updatedCommonElec = if (isVacant) 0L else (commonElectricityAmount ?: existingDoc?.commonElectricityAmount ?: 0L).coerceIn(0L, 1_000_000L)
-                val computedTotalBill = (safeMonthlyRent + updatedElec + updatedWater + updatedCommonElec).coerceIn(0L, 10_000_000L)
+                val updatedCommonElec = if (isVacant || unitCategory != UnitCategory.RESIDENTIAL) {
+                    0L
+                } else {
+                    (commonElectricityAmount ?: existingDoc?.commonElectricityAmount ?: 0L).coerceIn(0L, 1_000_000L)
+                }
+                val computedTotalBill = (safeMonthlyRent + updatedWater + updatedCommonElec).coerceIn(0L, 10_000_000L)
                 val wasVacant = existingDoc == null || existingDoc.flatStatusEnum == FlatStatus.VACANT
                 val paymentInit = resolveFlatPaymentStateOnSave(
                     isVacant = isVacant,
@@ -621,7 +709,7 @@ class RentLedgerRepository(
                 if (waterBillAmount != null) {
                     updates["waterBillAmount"] = updatedWater
                 }
-                if (isVacant) {
+                if (isVacant || unitCategory != UnitCategory.RESIDENTIAL) {
                     updates["commonElectricityAmount"] = 0L
                 } else if (commonElectricityAmount != null) {
                     updates["commonElectricityAmount"] = updatedCommonElec
@@ -637,8 +725,12 @@ class RentLedgerRepository(
                     unitCategory = unitCategory
                 ).totalBill.coerceIn(0L, 10_000_000L)
                 val water = if (isVacant) 0L else (waterBillAmount ?: 0L).coerceIn(0L, 1_000_000L)
-                val commonElec = if (isVacant) 0L else (commonElectricityAmount ?: 0L).coerceIn(0L, 1_000_000L)
-                val computedTotalBill = (safeMonthlyRent + elec + water + commonElec).coerceIn(0L, 10_000_000L)
+                val commonElec = if (isVacant || unitCategory != UnitCategory.RESIDENTIAL) {
+                    0L
+                } else {
+                    (commonElectricityAmount ?: 0L).coerceIn(0L, 1_000_000L)
+                }
+                val computedTotalBill = (safeMonthlyRent + water + commonElec).coerceIn(0L, 10_000_000L)
                 val paymentInit = resolveFlatPaymentStateOnSave(
                     isVacant = isVacant,
                     isNewOrOnboardingFromVacant = true,
@@ -712,6 +804,184 @@ class RentLedgerRepository(
         }
     }
 
+    suspend fun applyDiscomSmsEvent(
+        userId: String,
+        flat: FlatUnit,
+        event: PendingDiscomSmsEvent
+    ): Result<Unit> {
+        val docPath = "users/$userId/flats/${flat.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(flat.id.isNotBlank()) { "Flat ID required" }
+
+            val nowMillis = event.detectedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val dateShort = SimpleDateFormat("dd MMM", Locale.ENGLISH).format(Date(nowMillis))
+            val safeBoard = event.discomName.trim().ifBlank { "DISCOM" }.take(24)
+            val safeAmount = event.amountInr.coerceIn(0L, 10_000_000L)
+            val amountStr = if (safeAmount > 0L) "₹${WhatsAppBillingFormatter.formatInrDigits(safeAmount)}" else ""
+
+            val updates = mutableMapOf<String, Any>(
+                "electricityLastUpdatedMillis" to nowMillis,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            when (event.messageType) {
+                DiscomMessageType.BILL_GENERATED -> {
+                    require(safeAmount > 0L) { "Electricity bill amount must be positive" }
+                    val safeDueDate = event.dueDateLabel.trim().take(40)
+                    val dueSuffix = safeDueDate.takeIf { it.isNotBlank() }?.let { " • Due $it" }.orEmpty()
+                    val detail = "Bill $amountStr • $safeBoard$dueSuffix".take(140)
+
+                    updates["electricityBillAmount"] = safeAmount
+                    updates["electricityBillPaid"] = false
+                    updates["electricityBillDueDate"] = safeDueDate
+                    updates["electricityPaymentDetail"] = detail
+
+                    if (event.prevReading != null && event.currReading != null && event.currReading >= event.prevReading) {
+                        val safePrev = event.prevReading.coerceIn(0L, 10_000_000L)
+                        val safeCurr = event.currReading.coerceIn(safePrev, 10_000_000L)
+                        val units = (safeCurr - safePrev).coerceIn(0L, 100_000L)
+                        updates["prevMeterReading"] = safePrev
+                        updates["currMeterReading"] = safeCurr
+                        updates["unitsConsumed"] = units
+                    } else if (event.unitsConsumed != null) {
+                        updates["unitsConsumed"] = event.unitsConsumed.coerceIn(0L, 100_000L)
+                    }
+
+                    // Individual tenant TGSPDCL bills are tracked in the Tenants section only
+                    // and are intentionally NOT added to the landlord's rent bill / pendingAmount.
+                }
+
+                DiscomMessageType.PAYMENT_DONE -> {
+                    val refSuffix = event.paymentRef.trim().take(24)
+                        .takeIf { it.isNotBlank() }?.let { " • Ref $it" }.orEmpty()
+                    val paidPart = if (amountStr.isNotBlank()) "Paid $amountStr" else "Bill Paid"
+                    val detail = "$paidPart • $safeBoard$refSuffix • $dateShort".take(140)
+
+                    updates["electricityBillPaid"] = true
+                    updates["electricityPaymentDetail"] = detail
+                    if (flat.electricityBillAmount == 0L && safeAmount > 0L) {
+                        updates["electricityBillAmount"] = safeAmount
+                    }
+                }
+            }
+
+            db.collection("users").document(uid)
+                .collection("flats").document(flat.id)
+                .update(updates)
+                .await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Applies a TGSPDCL common meter message (USC starting with `111138003`) exclusively to
+     * occupied RESIDENTIAL flats (never Commercial shops).
+     */
+    suspend fun applyCommonDiscomSmsEvent(
+        userId: String,
+        propertyId: String,
+        flats: List<FlatUnit>,
+        event: PendingDiscomSmsEvent,
+        cycleMonth: String
+    ): Result<Long> {
+        val docPath = "users/$userId/properties/$propertyId"
+        return try {
+            val uid = requireUserId(userId)
+            require(propertyId.isNotBlank()) { "Property ID required" }
+
+            when (event.messageType) {
+                DiscomMessageType.BILL_GENERATED -> {
+                    val safeAmount = event.amountInr.coerceIn(1L, 10_000_000L)
+                    applyCommonCurrentBill(
+                        userId = uid,
+                        propertyId = propertyId,
+                        flats = flats,
+                        amountInput = safeAmount,
+                        splitEqually = true,
+                        addToPending = true,
+                        alsoLogExpense = false,
+                        cycleMonth = cycleMonth,
+                        commonMeterConsumerNo = event.matchedUscNumber,
+                        targetScope = CommonBillTargetScope.RESIDENTIAL
+                    )
+                }
+
+                DiscomMessageType.PAYMENT_DONE -> {
+                    val amtText = if (event.amountInr > 0L) {
+                        " ₹${WhatsAppBillingFormatter.formatInrDigits(event.amountInr)}"
+                    } else ""
+                    val syncLabel = "Common ${event.matchedUscNumber} Paid$amtText".take(60)
+                    db.collection("users").document(uid)
+                        .collection("properties").document(propertyId)
+                        .update(
+                            mapOf(
+                                "commonMeterConsumerNo" to event.matchedUscNumber.trim().take(40),
+                                "lastSyncLabel" to syncLabel,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        .await()
+                    Result.success(0L)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setElectricityBillPaidStatus(
+        userId: String,
+        flat: FlatUnit,
+        paid: Boolean,
+        note: String = ""
+    ): Result<Unit> {
+        val docPath = "users/$userId/flats/${flat.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(flat.id.isNotBlank()) { "Flat ID required" }
+            val nowMillis = System.currentTimeMillis()
+            val dateShort = SimpleDateFormat("dd MMM", Locale.ENGLISH).format(Date(nowMillis))
+            val amtText = if (flat.electricityBillAmount > 0L) {
+                "₹${WhatsAppBillingFormatter.formatInrDigits(flat.electricityBillAmount)}"
+            } else ""
+            val detail = note.trim().ifBlank {
+                if (paid) {
+                    "Paid ${amtText.ifBlank { "bill" }} • Marked by owner • $dateShort".trim()
+                } else {
+                    "Unpaid ${amtText.ifBlank { "bill" }} • Pending payment".trim()
+                }
+            }.take(140)
+
+            db.collection("users").document(uid)
+                .collection("flats").document(flat.id)
+                .update(
+                    mapOf(
+                        "electricityBillPaid" to paid,
+                        "electricityPaymentDetail" to detail,
+                        "electricityLastUpdatedMillis" to nowMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun applyCommonCurrentBill(
         userId: String,
         propertyId: String,
@@ -729,9 +999,17 @@ class RentLedgerRepository(
             val uid = requireUserId(userId)
             require(propertyId.isNotBlank()) { "Property ID required" }
             val safeInput = amountInput.coerceIn(0L, 10_000_000L)
-            val targetFlats = filterFlatsForCommonBillScope(flats, targetScope)
+            val effectiveScope = if (!commonMeterConsumerNo.isNullOrBlank() &&
+                com.example.notifications.DiscomSmsMatcher.isCommonBillUsc(commonMeterConsumerNo)
+            ) {
+                CommonBillTargetScope.RESIDENTIAL
+            } else {
+                targetScope
+            }
+            val targetFlats = filterFlatsForCommonBillScope(flats, effectiveScope)
+            val targetFlatIds = targetFlats.map { it.id }.toSet()
             require(targetFlats.isNotEmpty() || safeInput == 0L) {
-                "Add at least one occupied ${targetScope.unitWordPlural.removeSuffix("s")} before splitting a common current bill"
+                "Add at least one occupied ${effectiveScope.unitWordPlural.removeSuffix("s")} before splitting a common current bill"
             }
             val perFlatShare = computeCommonCurrentPerFlat(
                 amountInput = safeInput,
@@ -749,7 +1027,7 @@ class RentLedgerRepository(
             val propUpdates = mutableMapOf<String, Any>(
                 "commonCurrentBillTotal" to propertyTotal,
                 "commonCurrentBillSplitEqual" to splitEqually,
-                "commonCurrentBillTargetScope" to targetScope.name,
+                "commonCurrentBillTargetScope" to effectiveScope.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (commonMeterConsumerNo != null) {
@@ -772,7 +1050,7 @@ class RentLedgerRepository(
                     flat.isRentSettled -> FlatStatus.PAID.name
                     else -> flat.flatStatusEnum.name
                 }
-                val scopeTag = when (targetScope) {
+                val scopeTag = when (effectiveScope) {
                     CommonBillTargetScope.RESIDENTIAL -> " (Residential)"
                     CommonBillTargetScope.COMMERCIAL -> " (Commercial)"
                     CommonBillTargetScope.ALL -> ""
@@ -800,13 +1078,20 @@ class RentLedgerRepository(
                 )
             }
 
-            flats.filter { it.flatStatusEnum == FlatStatus.VACANT && it.commonElectricityAmount > 0L }
-                .forEach { vacantFlat ->
-                    val flatRef = db.collection("users").document(uid).collection("flats").document(vacantFlat.id)
+            // Clear commonElectricityAmount on any vacant or out-of-scope flats (e.g. Commercial when Residential-only)
+            flats.filter { it.id !in targetFlatIds && it.commonElectricityAmount > 0L }
+                .forEach { excludedFlat ->
+                    val flatRef = db.collection("users").document(uid).collection("flats").document(excludedFlat.id)
+                    val reducedPending = if (addToPending && excludedFlat.flatStatusEnum != FlatStatus.VACANT) {
+                        (excludedFlat.pendingAmount - excludedFlat.commonElectricityAmount).coerceIn(0L, 10_000_000L)
+                    } else {
+                        excludedFlat.pendingAmount
+                    }
                     batch.update(
                         flatRef,
                         mapOf(
                             "commonElectricityAmount" to 0L,
+                            "pendingAmount" to reducedPending,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -902,10 +1187,10 @@ class RentLedgerRepository(
             } else {
                 "Updated $timeStr • $units Units (${discom.shortName} ₹$elecBill)"
             }).take(120)
+            // Individual tenant electricity is tracked in Tenants only and NOT added to rent pendingAmount.
             val newPending = (if (addElectricityToPending) {
-                val deltaElec = (elecBill - flat.electricityBillAmount).coerceAtLeast(0L)
                 val deltaWater = (safeWater - flat.waterBillAmount).coerceAtLeast(0L)
-                flat.pendingAmount + (if (flat.pendingAmount == 0L) elecBill + safeWater else deltaElec + deltaWater)
+                flat.pendingAmount + (if (flat.pendingAmount == 0L) safeWater else deltaWater)
             } else {
                 flat.pendingAmount
             }).coerceIn(0L, 10_000_000L)
@@ -1509,7 +1794,7 @@ class RentLedgerRepository(
 
             var count = 0
             occupiedFlats.filter { it.flatStatusEnum != FlatStatus.VACANT }.forEach { flat ->
-                val cycleCharge = flat.monthlyRent + flat.electricityBillAmount + flat.commonElectricityAmount + flat.waterBillAmount
+                val cycleCharge = flat.monthlyRent + flat.effectiveCommonElectricityForBill + flat.waterBillAmount
                 val adjustedFromAdvance = (cycleCharge - flat.advanceAmount).coerceAtLeast(0L)
                 val remainingAdvance = (flat.advanceAmount - cycleCharge).coerceIn(0L, 10_000_000L)
                 val newPending = (flat.pendingAmount + adjustedFromAdvance).coerceIn(0L, 10_000_000L)
@@ -1530,6 +1815,8 @@ class RentLedgerRepository(
                         "nextDueLabel" to RentDueCalculator.formatDueLabelForDay(dueDay).take(60),
                         "billDispatchStatus" to BillDispatchStatus.PENDING_SEND.name,
                         "billStatusDetail" to "Generated for $safeCycleMonth".take(120),
+                        "electricityBillPaid" to false,
+                        "electricityPaymentDetail" to "",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1761,6 +2048,59 @@ class RentLedgerRepository(
         unitCategory: UnitCategory = UnitCategory.RESIDENTIAL
     ): Long = IndiaElectricityCatalog.calculateBill(discom, units, unitCategory).totalBill
 
+    suspend fun updateTenantWhatsAppConfig(
+        userId: String,
+        flatId: String,
+        countryCode: String,
+        mobileNumber: String,
+        notificationConsent: Boolean,
+        existingTenantPhone: String = "",
+        notificationsEnabled: Boolean = notificationConsent,
+        sendBills: Boolean? = null,
+        sendReminders: Boolean? = null,
+        sendReceipts: Boolean? = null
+    ): Result<Unit> {
+        val docPath = "users/$userId/flats/$flatId"
+        return try {
+            val uid = requireUserId(userId)
+            require(flatId.isNotBlank()) { "Tenant unit ID is required" }
+
+            val normalizedCode = WhatsAppBillingFormatter.normalizeCountryCode(countryCode).take(8)
+            val cleanedNumber = mobileNumber.trim().take(20)
+            if (notificationConsent || cleanedNumber.isNotBlank()) {
+                val validation = WhatsAppBillingFormatter.validatePhone(cleanedNumber, normalizedCode)
+                require(validation.valid) {
+                    validation.errorMessage.ifBlank { "Enter a valid WhatsApp mobile number" }
+                }
+            }
+
+            val safeNotificationsEnabled = notificationConsent && notificationsEnabled
+            val updates = mutableMapOf<String, Any>(
+                "whatsappCountryCode" to normalizedCode,
+                "whatsappNumber" to cleanedNumber,
+                "whatsappOptIn" to notificationConsent,
+                "whatsappNotificationsEnabled" to safeNotificationsEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (sendBills != null) updates["whatsappSendBills"] = sendBills
+            if (sendReminders != null) updates["whatsappSendReminders"] = sendReminders
+            if (sendReceipts != null) updates["whatsappSendReceipts"] = sendReceipts
+            if (existingTenantPhone.isBlank() && cleanedNumber.isNotBlank()) {
+                updates["tenantPhone"] = cleanedNumber.take(30)
+            }
+
+            db.collection("users").document(uid).collection("flats").document(flatId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveWhatsAppAutomationConfig(
         userId: String,
         config: WhatsAppAutomationConfig
@@ -1784,6 +2124,16 @@ class RentLedgerRepository(
             val safeConfTpl = config.confirmationTemplateName.trim().ifBlank { "rental_payment_confirmation" }.take(80)
             val safeLang = config.templateLanguageCode.trim().ifBlank { "en" }.take(16)
             val safeUrl = config.effectiveFunctionsBaseUrl.take(200)
+            val safeVarOrder = config.effectiveTemplateVariablesOrder.take(15)
+            val safeVarLabels = DEFAULT_TEMPLATE_VARIABLE_LABELS.keys.associateWith { key ->
+                config.effectiveLabelFor(key).take(40)
+            }
+            val safeVarDefaults = DEFAULT_TEMPLATE_VARIABLE_DEFAULTS.keys.associateWith { key ->
+                config.effectiveDefaultFor(key).take(60)
+            }
+            val safeCurrency = config.effectiveCurrencySymbol.take(8)
+            val safeGreeting = config.effectiveGreetingPrefix.take(40)
+            val safeFooter = config.effectiveFooterText.take(300)
 
             if (existing.exists()) {
                 docRef.update(
@@ -1802,6 +2152,12 @@ class RentLedgerRepository(
                         "confirmationTemplateName" to safeConfTpl,
                         "templateLanguageCode" to safeLang,
                         "functionsBaseUrl" to safeUrl,
+                        "templateVariablesOrder" to safeVarOrder,
+                        "templateVariableLabels" to safeVarLabels,
+                        "templateVariableDefaults" to safeVarDefaults,
+                        "templateCurrencySymbol" to safeCurrency,
+                        "templateGreetingPrefix" to safeGreeting,
+                        "templateFooterText" to safeFooter,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1823,6 +2179,12 @@ class RentLedgerRepository(
                         "confirmationTemplateName" to safeConfTpl,
                         "templateLanguageCode" to safeLang,
                         "functionsBaseUrl" to safeUrl,
+                        "templateVariablesOrder" to safeVarOrder,
+                        "templateVariableLabels" to safeVarLabels,
+                        "templateVariableDefaults" to safeVarDefaults,
+                        "templateCurrencySymbol" to safeCurrency,
+                        "templateGreetingPrefix" to safeGreeting,
+                        "templateFooterText" to safeFooter,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

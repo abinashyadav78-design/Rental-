@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ExpenseCategory
 import com.example.ui.RentLedgerDashboardData
+import com.example.ui.RentLedgerViewModel
 import com.example.ui.components.AnimatedGradientProgressBar
 import com.example.ui.components.AtmosphericBackdrop
 import com.example.ui.components.ElevatedLedgerCard
@@ -117,23 +118,112 @@ fun FinancialOverviewScreen(
     onShareOwnerPdf: (FinancialOverviewPeriod, FinancialOverviewSnapshot) -> Unit = { _, _ -> },
     onPreviewOwnerPdf: (FinancialOverviewPeriod, FinancialOverviewSnapshot) -> Unit = { _, _ -> }
 ) {
-    var selectedPeriod by remember { mutableStateOf(FinancialOverviewPeriod.SIX_MONTHS) }
+    var selectedPeriod by remember(data.showAllCycles) {
+        mutableStateOf(
+            if (data.showAllCycles) FinancialOverviewPeriod.ALL_MONTHS
+            else FinancialOverviewPeriod.CURRENT_MONTH
+        )
+    }
     var showPdfExportSheet by remember { mutableStateOf(false) }
+
+    val activeCycleCollectedForAggregator = remember(
+        data.showAllCycles,
+        data.totalCollected,
+        data.flats,
+        data.allPropertyCashFlows,
+        data.activeProperty.cycleMonth,
+        data.activeProperty.rentTarget
+    ) {
+        if (!data.showAllCycles) {
+            data.totalCollected
+        } else {
+            val activeNorm = FinancialOverviewAggregator.normalizeMonthLabel(data.activeProperty.cycleMonth)
+            val activeInflows = data.allPropertyCashFlows.filter { cf ->
+                cf.inflow && cf.amount > 0L && (
+                    cf.cycleMonth.isBlank() ||
+                        FinancialOverviewAggregator.normalizeMonthLabel(cf.cycleMonth) == activeNorm
+                    )
+            }
+            RentLedgerViewModel.computeDashboardTotals(
+                flats = data.flats,
+                inflowCashFlows = activeInflows,
+                propertyRentTarget = data.activeProperty.rentTarget
+            ).totalCollected
+        }
+    }
+
+    val activeCycleExpensesForAggregator = remember(
+        data.showAllCycles,
+        data.totalExpenses,
+        data.allPropertyExpenses,
+        data.activeProperty.cycleMonth
+    ) {
+        if (!data.showAllCycles) {
+            data.totalExpenses
+        } else {
+            val activeNorm = FinancialOverviewAggregator.normalizeMonthLabel(data.activeProperty.cycleMonth)
+            data.allPropertyExpenses
+                .filter { exp ->
+                    exp.cycleMonth.isBlank() ||
+                        FinancialOverviewAggregator.normalizeMonthLabel(exp.cycleMonth) == activeNorm
+                }
+                .sumOf { it.amount }
+        }
+    }
 
     val snapshot = remember(
         data.allPropertyExpenses,
         data.allPropertyCashFlows,
         data.activeProperty.cycleMonth,
+        data.showAllCycles,
         data.totalCollected,
+        data.totalExpenses,
+        data.netBalance,
+        data.netMarginPercent,
+        activeCycleCollectedForAggregator,
+        activeCycleExpensesForAggregator,
         selectedPeriod
     ) {
-        FinancialOverviewAggregator.buildSnapshot(
+        val raw = FinancialOverviewAggregator.buildSnapshot(
             allExpenses = data.allPropertyExpenses,
             allCashFlows = data.allPropertyCashFlows,
             activeCycleMonth = data.activeProperty.cycleMonth,
-            activeCycleCollectedRent = data.totalCollected,
-            period = selectedPeriod
+            activeCycleCollectedRent = activeCycleCollectedForAggregator,
+            period = selectedPeriod,
+            activeCycleExpenses = activeCycleExpensesForAggregator
         )
+        if (data.showAllCycles && selectedPeriod == FinancialOverviewPeriod.ALL_MONTHS) {
+            raw.copy(
+                totalIncome = data.totalCollected,
+                totalExpenses = data.totalExpenses,
+                netCashFlow = data.netBalance,
+                marginPercent = data.netMarginPercent
+            )
+        } else {
+            raw
+        }
+    }
+
+    val trendPoints = remember(
+        snapshot.points,
+        data.allPropertyExpenses,
+        data.allPropertyCashFlows,
+        data.activeProperty.cycleMonth,
+        activeCycleCollectedForAggregator,
+        activeCycleExpensesForAggregator
+    ) {
+        if (snapshot.points.size >= 2) {
+            snapshot.points
+        } else {
+            FinancialOverviewAggregator.buildSnapshot(
+                allExpenses = data.allPropertyExpenses,
+                allCashFlows = data.allPropertyCashFlows,
+                activeCycleMonth = data.activeProperty.cycleMonth,
+                activeCycleCollectedRent = activeCycleCollectedForAggregator,
+                period = FinancialOverviewPeriod.THREE_MONTHS,
+                activeCycleExpenses = activeCycleExpensesForAggregator
+            ).points
+        }
     }
 
     var focusedMonthLabel by remember(snapshot.points) {
@@ -170,8 +260,10 @@ fun FinancialOverviewScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Financial Overview",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -184,7 +276,7 @@ fun FinancialOverviewScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = data.activeProperty.name,
+                                    text = "${data.activeProperty.name} • ${if (data.showAllCycles) "All Cycles" else data.activeProperty.cycleMonth}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -192,6 +284,8 @@ fun FinancialOverviewScreen(
                                 )
                             }
                         }
+
+                        Spacer(Modifier.width(8.dp))
 
                         Surface(
                             shape = CircleShape,
@@ -201,7 +295,7 @@ fun FinancialOverviewScreen(
                         ) {
                             Row(
                                 modifier = Modifier.padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FinancialOverviewPeriod.entries.forEach { period ->
@@ -218,7 +312,7 @@ fun FinancialOverviewScreen(
                                             text = period.label,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                         )
                                     }
                                 }
@@ -241,8 +335,12 @@ fun FinancialOverviewScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val heroScopeLabel = when (selectedPeriod) {
+                                    FinancialOverviewPeriod.CURRENT_MONTH -> data.activeProperty.cycleMonth
+                                    else -> selectedPeriod.label
+                                }
                                 Text(
-                                    text = "Net Operating Income (${selectedPeriod.label})",
+                                    text = "Net Operating Income ($heroScopeLabel)",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MintFixed.copy(alpha = 0.9f)
                                 )
@@ -273,7 +371,8 @@ fun FinancialOverviewScreen(
                             Text(
                                 text = formatInr(snapshot.netCashFlow),
                                 style = MaterialTheme.typography.displayLarge,
-                                color = if (snapshot.netCashFlow < 0L) PeachTertiaryFixed else Color.White
+                                color = if (snapshot.netCashFlow < 0L) PeachTertiaryFixed else Color.White,
+                                modifier = Modifier.testTag("overview_net_cash_flow")
                             )
 
                             Row(
@@ -288,9 +387,11 @@ fun FinancialOverviewScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Rental Income",
+                                                text = "Rent Collection",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = MintFixed.copy(alpha = 0.9f)
+                                                color = MintFixed.copy(alpha = 0.9f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Box(
                                                 modifier = Modifier
@@ -311,8 +412,26 @@ fun FinancialOverviewScreen(
                                         Text(
                                             text = formatInr(snapshot.totalIncome),
                                             style = MaterialTheme.typography.titleLarge,
-                                            color = Color.White
+                                            color = Color.White,
+                                            modifier = Modifier.testTag("overview_total_rent_collection")
                                         )
+                                        if (selectedPeriod == FinancialOverviewPeriod.CURRENT_MONTH && !data.showAllCycles) {
+                                            val paidUnitsSubtitle = when {
+                                                data.residentialOccupiedCount > 0 && data.commercialOccupiedCount > 0 ->
+                                                    "${data.paidFlatsCount}/${data.occupiedCount} units paid"
+                                                data.commercialOccupiedCount > 0 ->
+                                                    "${data.paidFlatsCount}/${data.occupiedCount} shops paid"
+                                                else ->
+                                                    "${data.paidFlatsCount} flats paid"
+                                            }
+                                            Text(
+                                                text = paidUnitsSubtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
 
@@ -347,8 +466,18 @@ fun FinancialOverviewScreen(
                                         Text(
                                             text = formatInr(snapshot.totalExpenses),
                                             style = MaterialTheme.typography.titleLarge,
-                                            color = Color.White
+                                            color = Color.White,
+                                            modifier = Modifier.testTag("overview_total_expenses")
                                         )
+                                        if (selectedPeriod == FinancialOverviewPeriod.CURRENT_MONTH && !data.showAllCycles) {
+                                            Text(
+                                                text = "${data.expenseCount} entries",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -528,7 +657,7 @@ fun FinancialOverviewScreen(
                                     )
                                 }
                                 NetCashFlowTrendVicoChart(
-                                    points = snapshot.points,
+                                    points = trendPoints,
                                     lineColor = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -578,7 +707,7 @@ fun FinancialOverviewScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${snapshot.points.size} months • NOI, chart & unit standing",
+                                        text = "${snapshot.points.size} ${if (snapshot.points.size == 1) "month" else "months"} • NOI, chart & unit standing",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,

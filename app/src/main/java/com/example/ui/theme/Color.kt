@@ -31,6 +31,37 @@ val WhatsAppCanvas = Color(0xFFEAEFE9)
 val WhatsAppBubbleTint = Color(0xFFFFFFFF)
 val WhatsAppGreenAccent = Color(0xFF128C7E)
 
+// WhatsApp Delivery Status Semantic Badge Tokens
+val WaStatusDeliveredBg = Color(0xFFD1FAE5)
+val WaStatusDeliveredFg = Color(0xFF047857)
+val WaStatusDeliveredBorder = Color(0xFF6EE7B7)
+val WaStatusDeliveredAccent = Color(0xFF10B981)
+
+val WaStatusReadBg = Color(0xFFE0F2FE)
+val WaStatusReadFg = Color(0xFF0369A1)
+val WaStatusReadBorder = Color(0xFF7DD3FC)
+val WaStatusReadAccent = Color(0xFF0284C7)
+
+val WaStatusSentBg = Color(0xFFDBEAFE)
+val WaStatusSentFg = Color(0xFF1D4ED8)
+val WaStatusSentBorder = Color(0xFF93C5FD)
+val WaStatusSentAccent = Color(0xFF2563EB)
+
+val WaStatusAcceptedBg = Color(0xFFE0E7FF)
+val WaStatusAcceptedFg = Color(0xFF4338CA)
+val WaStatusAcceptedBorder = Color(0xFFA5B4FC)
+val WaStatusAcceptedAccent = Color(0xFF4F46E5)
+
+val WaStatusFailedBg = Color(0xFFFEE2E2)
+val WaStatusFailedFg = Color(0xFFB91C1C)
+val WaStatusFailedBorder = Color(0xFFFCA5A5)
+val WaStatusFailedAccent = Color(0xFFDC2626)
+
+val WaStatusPendingBg = Color(0xFFFEF3C7)
+val WaStatusPendingFg = Color(0xFFB45309)
+val WaStatusPendingBorder = Color(0xFFFCD34D)
+val WaStatusPendingAccent = Color(0xFFD97706)
+
 val SlateSecondary = Color(0xFF475467)
 val SlateSecondaryContainer = Color(0xFFEBF0FA)
 val OnSlateSecondaryContainer = Color(0xFF3E4A5E)

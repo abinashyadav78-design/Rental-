@@ -68,6 +68,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.notifications.AutoCycleBillBackgroundService
+import com.example.notifications.DiscomSmsAutoSyncBus
+import com.example.notifications.DiscomSmsAutoSyncStore
+import com.example.notifications.DiscomSmsMatcher.toUscSnapshot
 import com.example.notifications.PendingAutoUpiPayment
 import com.example.notifications.RentDueBackgroundService
 import com.example.notifications.RentDueCalculator
@@ -89,10 +93,11 @@ import com.example.ui.components.AccountSheet
 import com.example.ui.components.AddFlatTenantSheet
 import com.example.ui.components.AddOrEditExpenseSheet
 import com.example.ui.components.AddOrEditMaintenanceSheet
+import com.example.ui.components.AutoGenerateBillsScheduleSheet
 import com.example.ui.components.CashFlowDetailSheet
 import com.example.ui.components.CommonCurrentBillSheet
+import com.example.ui.components.DiscomSmsSyncSheet
 import com.example.ui.components.DispatchReceiptSheet
-import com.example.ui.components.ElectricityBillFetchSheet
 import com.example.ui.components.ElectricityBoardPickerSheet
 import com.example.ui.components.RentLedgerAiAssistantSheet
 import com.example.ui.components.MainTab
@@ -116,6 +121,7 @@ import com.example.ui.screens.ExpensesSubMode
 import com.example.ui.screens.FinancialOverviewPeriod
 import com.example.ui.screens.FinancialOverviewScreen
 import com.example.ui.screens.FinancialOverviewSnapshot
+import com.example.ui.screens.TenantWhatsAppSettingsScreen
 import com.example.ui.screens.TenantsScreen
 import com.example.ui.screens.WhatsAppAutomationScreen
 import com.example.ui.theme.RentLedgerTheme
@@ -228,7 +234,6 @@ fun RentLedgerMainApp(
     val aiAssistantState by aiViewModel.assistantState.collectAsStateWithLifecycle()
     val aiChatMessages by aiViewModel.chatMessages.collectAsStateWithLifecycle()
     val receiptScanState by aiViewModel.receiptScanState.collectAsStateWithLifecycle()
-    val electricityBillScanState by aiViewModel.electricityBillScanState.collectAsStateWithLifecycle()
     val tenantSearchQuery by viewModel.tenantSearchQuery.collectAsStateWithLifecycle()
     val tenantFilterTab by viewModel.tenantFilterTab.collectAsStateWithLifecycle()
     val tenantCategoryTab by viewModel.tenantCategoryTab.collectAsStateWithLifecycle()
@@ -241,6 +246,7 @@ fun RentLedgerMainApp(
     val monthlyBills by viewModel.monthlyBills.collectAsStateWithLifecycle()
     val whatsAppMessages by viewModel.whatsAppMessages.collectAsStateWithLifecycle()
     val whatsAppActionBusy by viewModel.whatsAppActionBusy.collectAsStateWithLifecycle()
+    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable {
         mutableStateOf(
@@ -276,6 +282,9 @@ fun RentLedgerMainApp(
     var lastDetectedUpiSummary by remember {
         mutableStateOf("")
     }
+    var lastDetectedDiscomSummary by remember {
+        mutableStateOf("")
+    }
     var resumeTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -284,13 +293,15 @@ fun RentLedgerMainApp(
                 RentDueNotificationHelper.hasNotificationPermission(context),
                 UpiPaymentAutoSyncStore.isNotificationListenerEnabled(context),
                 UpiPaymentAutoSyncStore.isAutoSyncEnabled(context),
-                UpiPaymentAutoSyncStore.getLastDetectedSummary(context)
+                UpiPaymentAutoSyncStore.getLastDetectedSummary(context),
+                DiscomSmsAutoSyncStore.getLastDetectedSummary(context)
             )
         }
         hasNotificationPermission = initialState[0] as Boolean
         upiListenerEnabled = initialState[1] as Boolean
         upiAutoSyncEnabled = initialState[2] as Boolean
         lastDetectedUpiSummary = initialState[3] as String
+        lastDetectedDiscomSummary = initialState[4] as String
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -299,15 +310,17 @@ fun RentLedgerMainApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scope.launch {
                     val refreshed = withContext(Dispatchers.IO) {
-                        Triple(
+                        listOf(
                             RentDueNotificationHelper.hasNotificationPermission(context),
                             UpiPaymentAutoSyncStore.isNotificationListenerEnabled(context),
-                            UpiPaymentAutoSyncStore.getLastDetectedSummary(context)
+                            UpiPaymentAutoSyncStore.getLastDetectedSummary(context),
+                            DiscomSmsAutoSyncStore.getLastDetectedSummary(context)
                         )
                     }
-                    hasNotificationPermission = refreshed.first
-                    upiListenerEnabled = refreshed.second
-                    lastDetectedUpiSummary = refreshed.third
+                    hasNotificationPermission = refreshed[0] as Boolean
+                    upiListenerEnabled = refreshed[1] as Boolean
+                    lastDetectedUpiSummary = refreshed[2] as String
+                    lastDetectedDiscomSummary = refreshed[3] as String
                     resumeTick += 1
                 }
             }
@@ -340,6 +353,12 @@ fun RentLedgerMainApp(
     }
 
     LaunchedEffect(currentUser.uid) {
+        viewModel.syncUserLoginProfile(
+            email = currentUser.email,
+            displayName = currentUser.displayName,
+            photoUrl = currentUser.photoUrl?.toString(),
+            authCreationTimestampMillis = currentUser.metadata?.creationTimestamp
+        )
         withContext(Dispatchers.IO) {
             RentDueNotificationHelper.createNotificationChannel(context)
             RentDueBackgroundService.schedulePeriodicChecks(context)
@@ -358,15 +377,13 @@ fun RentLedgerMainApp(
     var pendingAadhaarContext by remember { mutableStateOf("" to "") }
     var cashFlowDetailTarget by remember { mutableStateOf<CashFlowEntry?>(null) }
     var statementTargetFlat by remember { mutableStateOf<FlatUnit?>(null) }
+    var whatsAppSettingsFlatId by remember { mutableStateOf<String?>(null) }
     var pastTenantsTargetFlat by remember { mutableStateOf<FlatUnit?>(null) }
     var showNewCycleSheet by remember { mutableStateOf(false) }
+    var showAutoGenerateBillsSheet by remember { mutableStateOf(false) }
+    var showDiscomSmsSyncSheet by remember { mutableStateOf(false) }
     var showCommonCurrentSheet by remember { mutableStateOf(false) }
     var showElectricityBoardPicker by remember { mutableStateOf(false) }
-    var billFetchContext by remember { mutableStateOf<Triple<String, String, UnitCategory>?>(null) }
-    var fetchedCommonBillAmount by remember { mutableStateOf<Long?>(null) }
-    var fetchedCommonMeterNo by remember { mutableStateOf<String?>(null) }
-    var fetchedFlatPrevReading by remember { mutableStateOf<Long?>(null) }
-    var fetchedFlatCurrReading by remember { mutableStateOf<Long?>(null) }
     var dispatchReceiptTargetFlat by remember { mutableStateOf<FlatUnit?>(null) }
     var showPropertySheet by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
@@ -436,21 +453,6 @@ fun RentLedgerMainApp(
             }
         } else {
             pendingSlipExpenseId = null
-        }
-    }
-
-    val electricityBillPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val activeProp = (dashboardState as? UiState.Success)?.data?.activeProperty ?: PropertyConfig()
-            val activeDiscom = IndiaElectricityCatalog.resolveForProperty(activeProp)
-            val scanBitmap = PlatformActions.loadScaledReceiptBitmap(context, uri)
-            if (scanBitmap != null) {
-                aiViewModel.scanElectricityBillBitmap(scanBitmap, activeDiscom)
-            } else {
-                viewModel.emitToast("Could not decode electricity bill photo for scanning")
-            }
         }
     }
 
@@ -553,9 +555,31 @@ fun RentLedgerMainApp(
             val data = state.data
             val latestData by rememberUpdatedState(data)
 
+            LaunchedEffect(
+                data.activeProperty.id,
+                data.activeProperty.autoDispatchEnabled,
+                data.activeProperty.autoDispatchDay,
+                data.activeProperty.cycleMonth,
+                data.activeProperty.autoDispatchMonth,
+                data.flats.size,
+                resumeTick
+            ) {
+                viewModel.checkAndAutoGenerateCycleBillsIfDue(
+                    property = data.activeProperty,
+                    flats = data.flats
+                )
+            }
+
+            LaunchedEffect(data.properties) {
+                val anyAutomatic = data.properties.any { it.autoDispatchEnabled }
+                withContext(Dispatchers.IO) {
+                    AutoCycleBillBackgroundService.syncWorkSchedule(context, anyAutomatic)
+                }
+            }
+
             LaunchedEffect(data.allFlats, data.properties, data.activeProperty, resumeTick) {
                 val propsById = data.properties.associateBy { it.id }
-                val pendingUpi = withContext(Dispatchers.IO) {
+                val (pendingUpi, pendingDiscom) = withContext(Dispatchers.IO) {
                     val snapshots = data.allFlats.mapNotNull { flat ->
                         val prop = propsById[flat.propertyId] ?: data.activeProperty
                         flat.toReminderSnapshot(prop.name, prop.upiId)
@@ -567,7 +591,21 @@ fun RentLedgerMainApp(
                         flat.toUpiSnapshot(prop.name, prop.cycleMonth)
                     }
                     UpiPaymentAutoSyncStore.saveTenantSnapshots(context, upiSnapshots)
-                    UpiPaymentAutoSyncStore.getPendingPayments(context)
+
+                    val uscSnapshots = data.allFlats.mapNotNull { flat ->
+                        val prop = propsById[flat.propertyId] ?: data.activeProperty
+                        val discom = IndiaElectricityCatalog.resolveForProperty(prop)
+                        flat.toUscSnapshot(prop.name, discom.shortName, prop.cycleMonth)
+                    }
+                    DiscomSmsAutoSyncStore.saveActivePropertyContext(
+                        context = context,
+                        propertyId = data.activeProperty.id,
+                        propertyName = data.activeProperty.name
+                    )
+                    DiscomSmsAutoSyncStore.saveUscSnapshots(context, uscSnapshots)
+
+                    UpiPaymentAutoSyncStore.getPendingPayments(context) to
+                        DiscomSmsAutoSyncStore.getPendingEvents(context)
                 }
 
                 pendingUpi.forEach { payment ->
@@ -580,6 +618,21 @@ fun RentLedgerMainApp(
                             if (success) {
                                 UpiPaymentAutoSyncStore.markPaymentSynced(context, payment.eventId)
                                 lastDetectedUpiSummary = UpiPaymentAutoSyncStore.getLastDetectedSummary(context)
+                            }
+                        }
+                    )
+                }
+
+                pendingDiscom.forEach { discomEvent ->
+                    viewModel.processDiscomSmsEvent(
+                        event = discomEvent,
+                        flats = data.allFlats.ifEmpty { data.flats },
+                        activeProperty = data.activeProperty,
+                        allProperties = data.properties.ifEmpty { listOf(data.activeProperty) },
+                        onProcessed = { success ->
+                            if (success) {
+                                DiscomSmsAutoSyncStore.markEventSynced(context, discomEvent.eventId)
+                                lastDetectedDiscomSummary = DiscomSmsAutoSyncStore.getLastDetectedSummary(context)
                             }
                         }
                     )
@@ -600,6 +653,25 @@ fun RentLedgerMainApp(
                             if (success) {
                                 UpiPaymentAutoSyncStore.markPaymentSynced(context, payment.eventId)
                                 lastDetectedUpiSummary = UpiPaymentAutoSyncStore.getLastDetectedSummary(context)
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Live listener for real-time incoming TGSPDCL / Google Messages bill & payment-done messages
+            LaunchedEffect(Unit) {
+                DiscomSmsAutoSyncBus.events.collect { discomEvent ->
+                    val current = latestData
+                    viewModel.processDiscomSmsEvent(
+                        event = discomEvent,
+                        flats = current.allFlats.ifEmpty { current.flats },
+                        activeProperty = current.activeProperty,
+                        allProperties = current.properties.ifEmpty { listOf(current.activeProperty) },
+                        onProcessed = { success ->
+                            if (success) {
+                                DiscomSmsAutoSyncStore.markEventSynced(context, discomEvent.eventId)
+                                lastDetectedDiscomSummary = DiscomSmsAutoSyncStore.getLastDetectedSummary(context)
                             }
                         }
                     )
@@ -642,6 +714,7 @@ fun RentLedgerMainApp(
                         RentLedgerNavRail(
                             currentTab = currentTab,
                             onTabSelected = {
+                                whatsAppSettingsFlatId = null
                                 showWhatsAppAutomation = false
                                 currentTab = it
                             }
@@ -660,7 +733,10 @@ fun RentLedgerMainApp(
                                 onPropertyClick = { showPropertySheet = true },
                                 onNotificationsClick = { showNotificationsSheet = true },
                                 onProfileClick = { showAccountSheet = true },
-                                onOpenWhatsAppAutomation = { showWhatsAppAutomation = true }
+                                onOpenWhatsAppAutomation = {
+                                    whatsAppSettingsFlatId = null
+                                    showWhatsAppAutomation = true
+                                }
                             )
                         },
                         bottomBar = {
@@ -668,6 +744,7 @@ fun RentLedgerMainApp(
                                 RentLedgerBottomBar(
                                     currentTab = currentTab,
                                     onTabSelected = {
+                                        whatsAppSettingsFlatId = null
                                         showWhatsAppAutomation = false
                                         currentTab = it
                                     }
@@ -675,12 +752,44 @@ fun RentLedgerMainApp(
                             }
                         }
                     ) { innerPadding ->
+                        val activeWhatsAppSettingsFlat = remember(whatsAppSettingsFlatId, data.allFlats, data.flats) {
+                            whatsAppSettingsFlatId?.let { targetId ->
+                                (data.allFlats.ifEmpty { data.flats }).firstOrNull { it.id == targetId }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            if (showWhatsAppAutomation) {
+                            if (activeWhatsAppSettingsFlat != null) {
+                                val targetProperty = remember(
+                                    activeWhatsAppSettingsFlat.propertyId,
+                                    data.properties,
+                                    data.activeProperty
+                                ) {
+                                    data.properties.firstOrNull { it.id == activeWhatsAppSettingsFlat.propertyId }
+                                        ?: data.activeProperty
+                                }
+                                TenantWhatsAppSettingsScreen(
+                                    flat = activeWhatsAppSettingsFlat,
+                                    property = targetProperty,
+                                    onSaveSettings = { countryCode, mobileNumber, consent, enabled, sendBills, sendReminders, sendReceipts, onComplete ->
+                                        viewModel.updateTenantWhatsAppConfig(
+                                            flat = activeWhatsAppSettingsFlat,
+                                            countryCode = countryCode,
+                                            mobileNumber = mobileNumber,
+                                            notificationConsent = consent,
+                                            notificationsEnabled = enabled,
+                                            sendBills = sendBills,
+                                            sendReminders = sendReminders,
+                                            sendReceipts = sendReceipts,
+                                            onComplete = onComplete
+                                        )
+                                    },
+                                    onNavigateBack = { whatsAppSettingsFlatId = null }
+                                )
+                            } else if (showWhatsAppAutomation) {
                                 WhatsAppAutomationScreen(
                                     data = data,
                                     config = whatsAppConfig,
@@ -710,8 +819,7 @@ fun RentLedgerMainApp(
                                         }
                                     },
                                     onEditTenantWhatsAppSettings = { flat ->
-                                        pickedAadhaarDocName = ""
-                                        addFlatTarget = true to flat
+                                        whatsAppSettingsFlatId = flat.id
                                     }
                                 )
                             } else when (currentTab) {
@@ -868,7 +976,12 @@ fun RentLedgerMainApp(
                                     activeCategory = tenantCategoryTab,
                                     onCategoryChange = viewModel::setTenantCategoryTab,
                                     onOpenElectricityBoardPicker = { showElectricityBoardPicker = true },
-                                    onSwitchPropertyClick = { showPropertySheet = true }
+                                    onSwitchPropertyClick = { showPropertySheet = true },
+                                    onOpenWhatsAppSettings = { flat ->
+                                        whatsAppSettingsFlatId = flat.id
+                                    },
+                                    onOpenDiscomSmsSync = { showDiscomSmsSyncSheet = true },
+                                    discomListenerEnabled = upiListenerEnabled
                                 )
 
                                 MainTab.EXPENSES -> ExpensesScreen(
@@ -957,21 +1070,6 @@ fun RentLedgerMainApp(
                                         }
                                         viewModel.dispatchBill(flat, channel)
                                     },
-                                    onDispatchAllPending = {
-                                        val pending = data.flats.filter {
-                                            it.flatStatusEnum != FlatStatus.VACANT &&
-                                                (it.dispatchStatusEnum == BillDispatchStatus.PENDING_SEND ||
-                                                    it.dispatchStatusEnum == BillDispatchStatus.UNOPENED)
-                                        }.ifEmpty {
-                                            data.flats.filter { it.flatStatusEnum != FlatStatus.VACANT }
-                                        }
-                                        if (pending.isNotEmpty()) {
-                                            PlatformActions.launchBatchShareBills(context, data.activeProperty, pending)
-                                            viewModel.dispatchAllPendingBills(data.flats)
-                                        } else {
-                                            viewModel.emitToast("Add at least one occupied tenant first")
-                                        }
-                                    },
                                     onOpenTsspdclModal = { flat ->
                                         tsspdclTargetFlat = flat
                                     },
@@ -986,7 +1084,10 @@ fun RentLedgerMainApp(
                                     onCollectRent = { flat ->
                                         receiveTargetFlat = true to flat
                                     },
-                                    onOpenWhatsAppAutomation = { showWhatsAppAutomation = true }
+                                    onOpenWhatsAppAutomation = { showWhatsAppAutomation = true },
+                                    onOpenAutoGenerateSheet = { showAutoGenerateBillsSheet = true },
+                                    onOpenDiscomSmsSync = { showDiscomSmsSyncSheet = true },
+                                    discomListenerEnabled = upiListenerEnabled
                                 )
                             }
                         }
@@ -1045,21 +1146,12 @@ fun RentLedgerMainApp(
                     },
                     onDismiss = {
                         tsspdclTargetFlat = null
-                        fetchedFlatPrevReading = null
-                        fetchedFlatCurrReading = null
                     },
                     property = data.activeProperty,
                     onChangeBoardClick = { showElectricityBoardPicker = true },
-                    onOpenOfficialPortal = { portalUrl ->
-                        if (!PlatformActions.openExternalUrl(context, portalUrl)) {
-                            viewModel.emitToast("Could not open browser for electricity portal")
-                        }
-                    },
-                    fetchedPrevReadingOverride = fetchedFlatPrevReading,
-                    fetchedCurrReadingOverride = fetchedFlatCurrReading,
-                    onFetchBillClick = { consumerNo ->
-                        aiViewModel.clearElectricityBillScanState()
-                        billFetchContext = Triple("flat", consumerNo, flat.unitCategoryEnum)
+                    onToggleElectricityPaid = { paid ->
+                        viewModel.updateElectricityBillPaidStatus(flat, paid)
+                        tsspdclTargetFlat = flat.copy(electricityBillPaid = paid)
                     }
                 )
             }
@@ -1300,7 +1392,8 @@ fun RentLedgerMainApp(
                 )
             }
 
-            statementTargetFlat?.let { flat ->
+            statementTargetFlat?.let { targetFlat ->
+                val flat = data.flats.firstOrNull { it.id == targetFlat.id } ?: targetFlat
                 TenantStatementSheet(
                     flat = flat,
                     property = data.activeProperty,
@@ -1332,6 +1425,18 @@ fun RentLedgerMainApp(
                         if (!TenantDocumentManager.shareAgreementPdf(context, file, tName, uLbl)) {
                             viewModel.emitToast("No app available to share ${file.name}")
                         }
+                    },
+                    onSaveWhatsAppConfig = { countryCode, mobileNumber, notificationConsent ->
+                        viewModel.updateTenantWhatsAppConfig(
+                            flat = flat,
+                            countryCode = countryCode,
+                            mobileNumber = mobileNumber,
+                            notificationConsent = notificationConsent
+                        )
+                    },
+                    onOpenWhatsAppSettings = {
+                        statementTargetFlat = null
+                        whatsAppSettingsFlatId = flat.id
                     }
                 )
             }
@@ -1359,6 +1464,67 @@ fun RentLedgerMainApp(
                 )
             }
 
+            if (showAutoGenerateBillsSheet) {
+                AutoGenerateBillsScheduleSheet(
+                    property = data.activeProperty,
+                    occupiedCount = data.occupiedCount,
+                    onSaveSchedule = { automatic, scheduleDay ->
+                        viewModel.updateAutoBillGenerationSchedule(
+                            property = data.activeProperty,
+                            automaticEnabled = automatic,
+                            scheduleDay = scheduleDay
+                        )
+                    },
+                    onGenerateManuallyNow = {
+                        showNewCycleSheet = true
+                    },
+                    onDismiss = { showAutoGenerateBillsSheet = false }
+                )
+            }
+
+            if (showDiscomSmsSyncSheet) {
+                DiscomSmsSyncSheet(
+                    flats = data.flats,
+                    activeDiscom = IndiaElectricityCatalog.resolveForProperty(data.activeProperty),
+                    notificationListenerEnabled = upiListenerEnabled,
+                    lastDetectedDiscomSummary = lastDetectedDiscomSummary,
+                    onOpenNotificationAccessSettings = {
+                        val opened = UpiPaymentAutoSyncStore.openNotificationListenerSettings(context)
+                        if (!opened) {
+                            viewModel.emitToast("Open Android Settings → Notification access → Enable RentLedger")
+                        }
+                    },
+                    onFetchGoogleMessagesNow = {
+                        val found = com.example.notifications.UpiPaymentNotificationListenerService.scanActiveGoogleMessagesNow()
+                        if (found > 0) {
+                            lastDetectedDiscomSummary = DiscomSmsAutoSyncStore.getLastDetectedSummary(context)
+                            viewModel.emitToast("Fetched $found TGSPDCL message(s) from Google Messages")
+                        } else {
+                            viewModel.emitToast("No new active TGSPDCL notifications in Google Messages right now. Paste any older SMS below.")
+                        }
+                    },
+                    onImportSmsText = { rawText, onResult ->
+                        viewModel.importDiscomSmsText(
+                            rawMessage = rawText,
+                            allFlats = data.allFlats.ifEmpty { data.flats },
+                            allProperties = data.properties.ifEmpty { listOf(data.activeProperty) },
+                            activeProperty = data.activeProperty,
+                            onResult = { ok, msg ->
+                                if (ok) {
+                                    DiscomSmsAutoSyncStore.recordManualSyncSummary(context, msg)
+                                    lastDetectedDiscomSummary = msg
+                                }
+                                onResult(ok, msg)
+                            }
+                        )
+                    },
+                    onToggleElectricityPaid = { flat, paid ->
+                        viewModel.updateElectricityBillPaidStatus(flat, paid)
+                    },
+                    onDismiss = { showDiscomSmsSyncSheet = false }
+                )
+            }
+
             if (showCommonCurrentSheet) {
                 CommonCurrentBillSheet(
                     property = data.activeProperty,
@@ -1376,15 +1542,8 @@ fun RentLedgerMainApp(
                     },
                     onDismiss = {
                         showCommonCurrentSheet = false
-                        fetchedCommonBillAmount = null
-                        fetchedCommonMeterNo = null
                     },
                     onChangeBoardClick = { showElectricityBoardPicker = true },
-                    onOpenOfficialPortal = { portalUrl ->
-                        if (!PlatformActions.openExternalUrl(context, portalUrl)) {
-                            viewModel.emitToast("Could not open browser for electricity portal")
-                        }
-                    },
                     onApplyWithCommonMeterNo = { amountInput, splitEqually, addToPending, alsoLogExpense, meterNo ->
                         viewModel.applyCommonCurrentBill(
                             propertyId = data.activeProperty.id,
@@ -1409,98 +1568,6 @@ fun RentLedgerMainApp(
                             commonMeterConsumerNo = meterNo,
                             targetScope = targetScope
                         )
-                    },
-                    fetchedAmountOverride = fetchedCommonBillAmount,
-                    fetchedMeterNoOverride = fetchedCommonMeterNo,
-                    onFetchBillClick = { consumerNo ->
-                        aiViewModel.clearElectricityBillScanState()
-                        billFetchContext = Triple("common", consumerNo, UnitCategory.RESIDENTIAL)
-                    },
-                    onOpenUrlWithCopy = { url, label, uscToCopy ->
-                        val copied = uscToCopy.isNotBlank() &&
-                            PlatformActions.copyToClipboard(context, "TGSPDCL USC Number", uscToCopy)
-                        val opened = PlatformActions.openExternalUrl(context, url)
-                        if (opened) {
-                            if (copied) {
-                                viewModel.emitToast("Copied USC $uscToCopy — opening $label")
-                            } else {
-                                viewModel.emitToast("Opening $label")
-                            }
-                        } else {
-                            viewModel.emitToast("No browser app found to open $label")
-                        }
-                    }
-                )
-            }
-
-            billFetchContext?.let { (targetKind, consumerNo, category) ->
-                val activeDiscom = if (targetKind == "common") {
-                    IndiaElectricityCatalog.resolveForCommonCurrentBill()
-                } else {
-                    IndiaElectricityCatalog.resolveForProperty(data.activeProperty)
-                }
-                ElectricityBillFetchSheet(
-                    discom = activeDiscom,
-                    consumerNumber = consumerNo,
-                    unitCategory = category,
-                    initialPrevReading = if (targetKind == "flat") tsspdclTargetFlat?.prevMeterReading ?: 0L else 0L,
-                    initialCurrReading = if (targetKind == "flat") tsspdclTargetFlat?.currMeterReading ?: 0L else 0L,
-                    billScanState = electricityBillScanState,
-                    onPickBillPhotoToScan = {
-                        electricityBillPhotoLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onApplyScannedBill = { extracted ->
-                        if (targetKind == "common") {
-                            if (extracted.billAmountInr > 0L) {
-                                fetchedCommonBillAmount = extracted.billAmountInr
-                            }
-                            if (extracted.consumerNumber.isNotBlank()) {
-                                fetchedCommonMeterNo = extracted.consumerNumber
-                            }
-                            viewModel.emitToast("Filled TGSPDCL common current bill (${formatInr(extracted.billAmountInr)}) from scanned bill")
-                        } else {
-                            if (extracted.prevReading > 0L) fetchedFlatPrevReading = extracted.prevReading
-                            if (extracted.currReading > 0L) fetchedFlatCurrReading = extracted.currReading
-                            viewModel.emitToast("Filled meter details (${formatInr(extracted.billAmountInr)}) from scanned bill")
-                        }
-                        aiViewModel.clearElectricityBillScanState()
-                        billFetchContext = null
-                    },
-                    onApplyCalculatedBill = { amountInr, prevRdg, currRdg, _ ->
-                        if (targetKind == "common") {
-                            fetchedCommonBillAmount = amountInr
-                            viewModel.emitToast("Calculated ${activeDiscom.shortName} common bill: ${formatInr(amountInr)}")
-                        } else {
-                            fetchedFlatPrevReading = prevRdg
-                            fetchedFlatCurrReading = currRdg
-                            viewModel.emitToast("Applied ${activeDiscom.shortName} readings (${currRdg - prevRdg}U • ${formatInr(amountInr)})")
-                        }
-                        billFetchContext = null
-                    },
-                    onOpenUrlWithCopy = { url, label, idToCopy ->
-                        val copied = idToCopy.isNotBlank() && PlatformActions.copyToClipboard(context, activeDiscom.consumerIdLabel, idToCopy)
-                        val opened = PlatformActions.openExternalUrl(context, url)
-                        if (opened) {
-                            if (copied) {
-                                viewModel.emitToast("Copied $idToCopy — opening $label")
-                            } else {
-                                viewModel.emitToast("Opening $label")
-                            }
-                        } else {
-                            viewModel.emitToast("No browser app found to open $label")
-                        }
-                    },
-                    onCopyConsumerNo = { idToCopy ->
-                        if (PlatformActions.copyToClipboard(context, activeDiscom.consumerIdLabel, idToCopy)) {
-                            viewModel.emitToast("Copied ${activeDiscom.consumerIdLabel}: $idToCopy")
-                        }
-                    },
-                    onChangeBoardClick = { showElectricityBoardPicker = true },
-                    onDismiss = {
-                        aiViewModel.clearElectricityBillScanState()
-                        billFetchContext = null
                     }
                 )
             }
@@ -1681,17 +1748,25 @@ fun RentLedgerMainApp(
     }
 
     if (showAccountSheet) {
+        val currentVaultSummary = (dashboardState as? UiState.Success)?.data?.accountVaultSummary
+            ?.copy(monthlyBillsCount = monthlyBills.size)
+            ?: com.example.data.model.AccountVaultSummary(monthlyBillsCount = monthlyBills.size)
         AccountSheet(
             userEmail = currentUser.email,
             userName = currentUser.displayName,
+            userProfile = userProfile,
+            authCreationTimestampMillis = currentUser.metadata?.creationTimestamp,
+            vaultSummary = currentVaultSummary,
             onResetAllData = {
                 RentReminderStore.clearAll(context)
                 UpiPaymentAutoSyncStore.clearAll(context)
+                DiscomSmsAutoSyncStore.clearAll(context)
                 viewModel.resetAllData()
             },
             onSignOut = {
                 RentReminderStore.clearAll(context)
                 UpiPaymentAutoSyncStore.clearAll(context)
+                DiscomSmsAutoSyncStore.clearAll(context)
                 signOutUser(credentialManager, scope)
             },
             onDismiss = { showAccountSheet = false }

@@ -208,7 +208,7 @@ fun ElectricityBoardPickerSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Try searching your state name, nearby city, or choose All-India BBPS.",
+                            text = "Try searching your state name, nearby city, or choose All-India Standard.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary
                         )

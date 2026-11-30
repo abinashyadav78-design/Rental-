@@ -6,7 +6,7 @@
     <string name="auth_brand_estate_ledger">Estate Ledger</string>
     <string name="auth_brand_tagline">Executive Tenancy Intelligence</string>
     <string name="auth_pro_edition">PRO-EDITION</string>
-    <string name="auth_trust_bill_autofetch">Current Bill Auto-Fetch</string>
+    <string name="auth_trust_bill_autofetch">Electricity Meter &amp; Tariff</string>
     <string name="auth_trust_uidai_stamping">UIDAI E-Stamping</string>
     <string name="auth_trust_encrypted">256-Bit Encrypted</string>
     <string name="auth_sync_status">Securing Vault &amp; Syncing Portfolios…</string>

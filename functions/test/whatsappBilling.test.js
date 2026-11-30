@@ -331,9 +331,9 @@ test("2. Two sample tenants receive TWO DISTINCT PDF bills with exact tenant var
   const preview = buildMonthlyBillPreviewText(billSnap.data());
   assert.ok(preview.includes("Dear Aarav Sharma,"));
   assert.ok(preview.includes("Monthly Rent: ₹15,000"));
-  assert.ok(preview.includes("Electricity: ₹1,450"));
-  assert.ok(preview.includes("Maintenance: ₹550"));
-  assert.ok(preview.includes("Previous Balance: ₹500"));
+  assert.ok(preview.includes("Electricity: ₹250"));
+  assert.ok(preview.includes("Maintenance: ₹300"));
+  assert.ok(preview.includes("Previous Balance: ₹1,950"));
   assert.ok(preview.includes("Total Amount: ₹17,500"));
   assert.ok(preview.includes("Please find your rental bill PDF attached."));
 });
@@ -634,3 +634,62 @@ test("7. Asia/Kolkata Scheduler executes 1st (Generate), 3rd (Send PDF), 5th (Re
   assert.equal(run10.actions[0].sentCount, 1);
   assert.equal(run10.actions[0].skippedCount, 1);
 });
+
+test("8. Cloud Functions dynamically apply admin-saved Firestore template variables, order, and defaults", async () => {
+  const db = createInMemoryFirestore();
+  const uid = "admin_1";
+  await seedTwoSampleTenants(db, uid, { testMode: false });
+
+  // Customize template variable order & defaults in Firestore without changing Cloud Functions code
+  await db
+    .collection("users")
+    .doc(uid)
+    .collection("whatsappAutomationConfig")
+    .doc("settings")
+    .update({
+      templateVariablesOrder: ["tenant_name", "electricity", "rent", "maintenance", "total_amount"],
+      templateVariableLabels: {
+        rent: "Base Rent",
+        electricity: "Power Bill",
+        maintenance: "Society Maint",
+        total_amount: "Net Payable",
+      },
+      templateVariableDefaults: {
+        maintenance: "650",
+        electricity: "250",
+      },
+    });
+
+  // Zero out maintenance on flat_101 so the admin-configured default fallback ("650") applies
+  await db.collection("users").doc(uid).collection("flats").doc("flat_101").update({
+    waterBillAmount: 0,
+    commonElectricityAmount: 0,
+  });
+
+  const mockMeta = createMockMetaFetch();
+  const client = new MetaWhatsAppClient({
+    accessToken: "test_token",
+    phoneNumberId: "100001",
+    fetchImpl: mockMeta.fetchImpl,
+    baseDelayMs: 0,
+  });
+
+  const res = await sendWhatsAppNotificationForFlat({
+    db,
+    whatsappClient: client,
+    userId: uid,
+    flatId: "flat_101",
+    messageType: MESSAGE_TYPES.MONTHLY_BILL,
+    billingMonthInput: "Nov 2026",
+  });
+
+  assert.equal(res.sent, true);
+  assert.equal(mockMeta.sentMessages.length, 1);
+  const bodyComp = mockMeta.sentMessages[0].payload.template.components.find((c) => c.type === "body");
+  assert.equal(bodyComp.parameters.length, 5);
+  assert.equal(bodyComp.parameters[0].text, "Aarav Sharma"); // tenant_name
+  assert.equal(bodyComp.parameters[1].text, "250");          // admin-configured default electricity fallback (common electricity was zeroed)
+  assert.equal(bodyComp.parameters[2].text, "15,000");       // rent
+  assert.equal(bodyComp.parameters[3].text, "650");          // admin-configured default maintenance fallback
+});
+

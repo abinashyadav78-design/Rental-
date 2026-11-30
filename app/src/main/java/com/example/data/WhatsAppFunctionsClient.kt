@@ -133,6 +133,19 @@ class WhatsAppFunctionsClient(
         }
     )
 
+    suspend fun triggerMonthlyCycleBills(
+        functionsBaseUrl: String,
+        propertyId: String,
+        billingMonth: String
+    ): Result<WhatsAppCloudApiResponse> = postFunction(
+        functionsBaseUrl = functionsBaseUrl,
+        endpointName = "triggerMonthlyCycleBills",
+        body = JSONObject().apply {
+            put("propertyId", propertyId)
+            put("billingMonth", billingMonth)
+        }
+    )
+
     private suspend fun postFunction(
         functionsBaseUrl: String,
         endpointName: String,
