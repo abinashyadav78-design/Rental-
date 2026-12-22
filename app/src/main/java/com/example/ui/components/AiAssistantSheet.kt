@@ -419,7 +419,7 @@ fun RentLedgerAiAssistantSheet(
                                 onShare = {
                                     PlatformActions.sharePlainText(
                                         context = context,
-                                        title = "Share RentLedger AI Note",
+                                        title = "Share Rent Hisab AI Note",
                                         message = msg.text
                                     )
                                 },

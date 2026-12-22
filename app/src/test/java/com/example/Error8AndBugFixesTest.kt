@@ -9,7 +9,9 @@ import com.example.notifications.TenantUpiSnapshot
 import com.example.notifications.UpiPaymentMatcher
 import com.example.ui.auth.findActivity
 import com.example.ui.auth.formatGoogleSignInError
+import com.example.ui.auth.isFatalFirebaseAuthSessionError
 import com.example.ui.auth.isPlayServicesError8OrTransient
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +49,19 @@ class Error8AndBugFixesTest {
         assertTrue(formatGoogleSignInError(networkErr).contains("Network error"))
         assertTrue(formatGoogleSignInError(devErr).contains("Error 10"))
         assertTrue(formatGoogleSignInError(noCred).contains("No Google account found"))
+    }
+
+    @Test
+    fun fatalFirebaseAuthSessionError_detectsExpiredRevokedDisabledAndIgnoresNetworkErrors() {
+        val tokenExpired = FirebaseAuthException("ERROR_USER_TOKEN_EXPIRED", "User token has expired")
+        val userDisabled = FirebaseAuthException("ERROR_USER_DISABLED", "User account disabled")
+        val invalidRefresh = RuntimeException("INVALID_REFRESH_TOKEN from securetoken")
+        val networkErr = RuntimeException("A network error (such as timeout, interrupted connection) has occurred.")
+
+        assertTrue(isFatalFirebaseAuthSessionError(tokenExpired))
+        assertTrue(isFatalFirebaseAuthSessionError(userDisabled))
+        assertTrue(isFatalFirebaseAuthSessionError(invalidRefresh))
+        assertFalse(isFatalFirebaseAuthSessionError(networkErr))
     }
 
     @Test

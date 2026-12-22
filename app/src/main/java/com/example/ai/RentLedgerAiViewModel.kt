@@ -207,7 +207,7 @@ class RentLedgerAiViewModel : ViewModel() {
             },
             systemInstruction = content {
                 text(
-                    "You are RentLedger AI, an action-capable property accounting assistant for apartment and commercial shop owners in India. " +
+                    "You are Rent Hisab AI, an action-capable property accounting assistant for apartment and commercial shop owners in India. " +
                         "You have full access to the live property ledger provided in context and can BOTH answer questions AND execute ledger actions by returning structured objects in `actions`. " +
                         "Rules:\n" +
                         "1. Only populate `actions` when the user asks to add, record, log, update, split, collect, or generate something in the ledger (common current bills, expenses, rent payments, flat/shop electricity meter readings, adding/updating tenants or flats/shops, maintenance tickets, billing cycles, or property settings).\n" +
@@ -229,7 +229,7 @@ class RentLedgerAiViewModel : ViewModel() {
             },
             systemInstruction = content {
                 text(
-                    "You are RentLedger AI, a concise, practical assistant for apartment and rental property owners in India. " +
+                    "You are Rent Hisab AI, a concise, practical assistant for apartment and rental property owners in India. " +
                         "Use Indian Rupee (INR / ₹) formatting, reference only the real ledger numbers provided in the prompt context, " +
                         "and output clean WhatsApp-ready messages without markdown wrappers."
                 )

@@ -53,11 +53,11 @@ import com.example.ui.theme.OnMintFixed
 @Composable
 fun DashboardTopicHeader(
     title: String,
+    modifier: Modifier = Modifier,
     tag: String? = null,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     tagBg: Color = MintFixed,
-    tagTextColor: Color = OnMintFixed,
-    modifier: Modifier = Modifier
+    tagTextColor: Color = OnMintFixed
 ) {
     Row(
         modifier = modifier

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RentLedger"
+rootProject.name = "Rent Hisab"
 
 include(":app")

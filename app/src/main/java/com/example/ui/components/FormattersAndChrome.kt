@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.HorizontalDivider
@@ -53,10 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.PropertyConfig
 import com.example.ui.theme.HeroEmeraldEnd
 import com.example.ui.theme.HeroEmeraldStart
@@ -106,7 +111,7 @@ fun RentLedgerTopBar(
     onPropertyClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppAutomation: () -> Unit = {}
+    onSubscriptionClick: () -> Unit = {}
 ) {
     val totalUnits = occupiedCount + vacantCount
     val occupancyPct = if (totalUnits > 0) (occupiedCount * 100) / totalUnits else 0
@@ -136,22 +141,15 @@ fun RentLedgerTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
+                    Image(
+                        painter = painterResource(R.drawable.ic_estate_ledger_logo),
+                        contentDescription = "Rent Hisab",
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                Brush.linearGradient(listOf(HeroEmeraldStart, HeroEmeraldEnd))
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Apartment,
-                            contentDescription = null,
-                            tint = MintFixed,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .testTag("top_bar_brand_logo")
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -201,6 +199,27 @@ fun RentLedgerTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onSubscriptionClick)
+                            .minimumInteractiveComponentSize()
+                            .testTag("top_bar_subscription_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.CurrencyRupee,
+                                contentDescription = "Subscription plans",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     Box(contentAlignment = Alignment.Center) {
                         Surface(
                             shape = CircleShape,
@@ -331,6 +350,16 @@ fun RentLedgerNavRail(
     NavigationRail(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
+        Spacer(Modifier.height(12.dp))
+        Image(
+            painter = painterResource(R.drawable.ic_estate_ledger_logo),
+            contentDescription = "Rent Hisab",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .testTag("nav_rail_brand_logo")
+        )
         Spacer(Modifier.height(12.dp))
         MainTab.entries.forEach { tab ->
             val selected = tab == currentTab

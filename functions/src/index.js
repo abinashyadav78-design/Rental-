@@ -25,12 +25,21 @@ import {
   runFirstOfMonthScheduledBilling,
   validateManualBillRequestBody,
 } from "./monthlyBillScheduler.js";
+import {
+  RazorpayApiClient,
+  createRazorpayWebhookHandler,
+  createSubscriptionCheckoutForUser,
+  manageSubscriptionAutoPayForUser,
+} from "./paymentGatewayService.js";
 
 // Server-side Firebase Secret Manager definitions (NEVER exposed to Android/client)
 const WHATSAPP_ACCESS_TOKEN = defineSecret("WHATSAPP_ACCESS_TOKEN");
 const WHATSAPP_PHONE_NUMBER_ID = defineSecret("WHATSAPP_PHONE_NUMBER_ID");
 const WHATSAPP_APP_SECRET = defineSecret("WHATSAPP_APP_SECRET");
 const WHATSAPP_VERIFY_TOKEN = defineSecret("WHATSAPP_VERIFY_TOKEN");
+const RAZORPAY_KEY_ID = defineSecret("RAZORPAY_KEY_ID");
+const RAZORPAY_KEY_SECRET = defineSecret("RAZORPAY_KEY_SECRET");
+const RAZORPAY_WEBHOOK_SECRET = defineSecret("RAZORPAY_WEBHOOK_SECRET");
 
 const app = getApps().length ? getApps()[0] : initializeApp();
 const db = getFirestore(app, FIRESTORE_DATABASE_ID);
@@ -416,3 +425,82 @@ export const scheduledMonthlyBillGeneration = onSchedule(
     console.info("[scheduledMonthlyBillGeneration] Summary:", JSON.stringify(summary));
   }
 );
+
+function createRazorpayClient() {
+  return new RazorpayApiClient({
+    keyId: RAZORPAY_KEY_ID.value(),
+    keySecret: RAZORPAY_KEY_SECRET.value(),
+  });
+}
+
+const PAYMENT_HTTP_OPTIONS = {
+  region: DEFAULT_REGION,
+  cors: false,
+  secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET],
+};
+
+/**
+ * 11. Create a Razorpay AutoPay Subscription (or one-time prepaid pass) for
+ * Monthly (1M), 3 Months (3M), 6 Months (6M), or 1 Year (1Y) plans.
+ */
+export const createSubscriptionCheckout = onRequest(PAYMENT_HTTP_OPTIONS, async (req, res) => {
+  const uid = await authenticateAdminRequest(req, res);
+  if (!uid) return;
+  try {
+    const { planTier, autoPayEnabled = true, paymentMethod = "UPI_AUTOPAY" } = req.body || {};
+    const result = await createSubscriptionCheckoutForUser({
+      db,
+      razorpayClient: createRazorpayClient(),
+      userId: uid,
+      planTier,
+      autoPayEnabled: Boolean(autoPayEnabled),
+      paymentMethod,
+      serverTimestamp,
+    });
+    res.status(200).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err?.message || "Failed to initialize payment gateway checkout." });
+  }
+});
+
+/**
+ * 12. Pause, Resume, Cancel, or Sync an active Razorpay AutoPay Subscription mandate.
+ */
+export const manageSubscriptionAutoPay = onRequest(PAYMENT_HTTP_OPTIONS, async (req, res) => {
+  const uid = await authenticateAdminRequest(req, res);
+  if (!uid) return;
+  try {
+    const { action, cancelAtCycleEnd = false } = req.body || {};
+    const result = await manageSubscriptionAutoPayForUser({
+      db,
+      razorpayClient: createRazorpayClient(),
+      userId: uid,
+      action,
+      cancelAtCycleEnd: Boolean(cancelAtCycleEnd),
+      serverTimestamp,
+    });
+    res.status(200).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err?.message || "Failed to update AutoPay subscription." });
+  }
+});
+
+/**
+ * 13. Cryptographically verified Razorpay Webhook (X-Razorpay-Signature HMAC-SHA256)
+ * updating server-only subscription status & payment receipts in Firestore.
+ */
+const handleRazorpayWebhook = createRazorpayWebhookHandler({
+  db,
+  getWebhookSecret: () => RAZORPAY_WEBHOOK_SECRET.value(),
+  serverTimestamp,
+});
+
+export const razorpayWebhook = onRequest(
+  {
+    region: DEFAULT_REGION,
+    cors: false,
+    secrets: [RAZORPAY_WEBHOOK_SECRET],
+  },
+  handleRazorpayWebhook
+);
+

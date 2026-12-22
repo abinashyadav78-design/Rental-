@@ -355,8 +355,16 @@ class MaintenanceRequestTest {
         composeTestRule.onNodeWithTag("dashboard_list")
             .performScrollToNode(hasText("Maintenance & Repairs"))
         composeTestRule.onNodeWithText("1 Open").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Bathroom tap replacement").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("dashboard_maintenance_accordion_header").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasText("Bathroom tap replacement"))
         composeTestRule.onNodeWithText("Bathroom tap replacement").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasText("Manage"))
         composeTestRule.onNodeWithTag("dashboard_view_repairs_button").performClick()
         assertTrue(manageClicked)
         assertFalse(addRepairClicked)

@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Apartment
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
@@ -74,7 +77,6 @@ import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
@@ -91,10 +93,14 @@ import com.example.data.model.PropertyConfig
 import com.example.data.model.UnitCategory
 import com.example.data.model.WhatsAppBillingFormatter
 import com.example.data.model.currentCycleMonthLabel
+import com.example.notifications.AutoBillSmsDispatcher
+import com.example.notifications.AutoCycleBillScheduler
 import com.example.notifications.RentDueCalculator
 import com.example.ui.theme.MintFixed
 import com.example.ui.theme.OnMintFixed
 import com.example.util.PlatformActions
+import com.example.util.TenantAgreementDetails
+import com.example.util.TenantAgreementProfileStore
 import com.example.util.TenantDocumentManager
 import java.io.File
 
@@ -108,8 +114,8 @@ data class TenantFormSubmission(
     val depositHeld: Long,
     val uscNumber: String,
     val pendingAmount: Long,
-    val prevMeter: Long,
-    val currMeter: Long,
+    val prevMeter: Long = 0L,
+    val currMeter: Long = 0L,
     val waterBill: Long,
     val commonElectricityAmount: Long,
     val rentDueDay: Int,
@@ -126,7 +132,17 @@ data class TenantFormSubmission(
     val whatsappNotificationsEnabled: Boolean = false,
     val whatsappSendBills: Boolean = true,
     val whatsappSendReminders: Boolean = true,
-    val whatsappSendReceipts: Boolean = true
+    val whatsappSendReceipts: Boolean = true,
+    val nextMonthRentIncrease: Long = 0L,
+    val sendWelcomeSms: Boolean = true,
+    val agreementDate: String = "",
+    val commencementDate: String = "",
+    val agreementDurationMonths: Int = 11,
+    val tenantAge: String = "",
+    val tenantOccupation: String = "",
+    val tenantFatherName: String = "",
+    val businessName: String = "",
+    val tenantPermanentAddress: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -990,8 +1006,11 @@ fun AddFlatTenantSheet(
     val discom = remember(property.electricityBoardId, property.electricityState, property.address, property.name) {
         IndiaElectricityCatalog.resolveForProperty(property)
     }
-    var selectedCategory by remember(prefillFlat?.id, defaultCategory) {
-        mutableStateOf(prefillFlat?.unitCategoryEnum ?: defaultCategory)
+    val propertyUnitType = property.propertyUnitTypeEnum
+    var selectedCategory by remember(prefillFlat?.id, defaultCategory, propertyUnitType) {
+        mutableStateOf(
+            prefillFlat?.unitCategoryEnum ?: propertyUnitType.coerceCategory(defaultCategory)
+        )
     }
     var flatNumber by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.flatNumber ?: "") }
     var unitSubtitle by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.unitSubtitle ?: "") }
@@ -1012,11 +1031,11 @@ fun AddFlatTenantSheet(
     var whatsappSendBills by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.whatsappSendBills ?: true) }
     var whatsappSendReminders by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.whatsappSendReminders ?: true) }
     var whatsappSendReceipts by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.whatsappSendReceipts ?: true) }
+    val isNewTenantFlow = prefillFlat == null || prefillFlat.flatStatusEnum == FlatStatus.VACANT
+    var sendWelcomeSms by remember(prefillFlat?.id, isNewTenantFlow) { mutableStateOf(isNewTenantFlow) }
     var paymentSenderName by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.paymentSenderName ?: "") }
     var tenantUpiId by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.tenantUpiId ?: "") }
     var aadhaarNumber by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.aadhaarNumber ?: "") }
-    var autoGenerateAgreement by remember(prefillFlat?.id) { mutableStateOf(true) }
-    var agreementStatusNote by remember(prefillFlat?.id) { mutableStateOf("") }
     var monthlyRentText by remember(prefillFlat?.id) {
         mutableStateOf(prefillFlat?.monthlyRent?.takeIf { it > 0L }?.toString() ?: "")
     }
@@ -1042,11 +1061,11 @@ fun AddFlatTenantSheet(
         )
     }
     var uscNumber by remember(prefillFlat?.id) { mutableStateOf(prefillFlat?.uscNumber ?: "") }
-    var prevMeterText by remember(prefillFlat?.id) {
-        mutableStateOf(prefillFlat?.prevMeterReading?.takeIf { it > 0L }?.toString() ?: "")
+    var rentIncreaseText by remember(prefillFlat?.id) {
+        mutableStateOf(prefillFlat?.nextMonthRentIncrease?.takeIf { it > 0L }?.toString() ?: "")
     }
-    var currMeterText by remember(prefillFlat?.id) {
-        mutableStateOf(prefillFlat?.currMeterReading?.takeIf { it > 0L }?.toString() ?: "")
+    val nextMonthLabel = remember(property.cycleMonth) {
+        AutoCycleBillScheduler.nextCycleMonthLabel(property.cycleMonth)
     }
     var waterBillText by remember(prefillFlat?.id) {
         mutableStateOf(prefillFlat?.waterBillAmount?.takeIf { it > 0L }?.toString() ?: "")
@@ -1055,22 +1074,28 @@ fun AddFlatTenantSheet(
         mutableStateOf(prefillFlat?.commonElectricityAmount?.takeIf { it > 0L }?.toString() ?: "")
     }
     val isCommercialUnit = selectedCategory == UnitCategory.COMMERCIAL
-    val effectiveAadhaarDoc = remember(pickedAadhaarDocName, prefillFlat?.aadhaarDocName) {
+    val prefillKey = prefillFlat?.id.orEmpty()
+    val savedAgreementDetails = remember(prefillKey, property.id) {
+        if (prefillFlat != null) {
+            TenantAgreementProfileStore.loadForUnit(
+                context = context,
+                propertyId = property.id,
+                flatId = prefillFlat.id,
+                unitCategory = prefillFlat.unitCategoryEnum,
+                flatNumber = prefillFlat.flatNumber
+            )
+        } else {
+            TenantAgreementDetails()
+        }
+    }
+    var autoGenerateAgreement by remember(prefillKey) { mutableStateOf(true) }
+    var agreementDraft by remember(prefillKey) { mutableStateOf(savedAgreementDetails) }
+
+    val effectiveAadhaarDoc = remember(pickedAadhaarDocName, prefillKey) {
         pickedAadhaarDocName.ifBlank { prefillFlat?.aadhaarDocName.orEmpty() }
     }
     val aadhaarBitmap = remember(effectiveAadhaarDoc) {
         TenantDocumentManager.loadAadhaarBitmap(context, effectiveAadhaarDoc)
-    }
-    val allocatedAgreementName = remember(selectedCategory, flatNumber, tenantName) {
-        if (flatNumber.isNotBlank() && tenantName.isNotBlank()) {
-            TenantDocumentManager.allocateRentalAgreementFileName(
-                unitCategory = selectedCategory,
-                flatNumber = flatNumber,
-                tenantName = tenantName
-            )
-        } else {
-            ""
-        }
     }
 
     ModalBottomSheet(
@@ -1108,68 +1133,74 @@ fun AddFlatTenantSheet(
                 }
             }
 
-            // Unit Category Selector: Residential vs Commercial Shops
+            // Unit Category Selector: Residential vs Commercial Shops (filtered by property type)
+            val showResidentialOption = propertyUnitType.includesResidential || prefillFlat?.unitCategoryEnum == UnitCategory.RESIDENTIAL
+            val showCommercialOption = propertyUnitType.includesCommercial || prefillFlat?.unitCategoryEnum == UnitCategory.COMMERCIAL
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (!isCommercialUnit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = if (!isCommercialUnit) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { selectedCategory = UnitCategory.RESIDENTIAL }
-                        .testTag("unit_category_option_residential")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                if (showResidentialOption) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (!isCommercialUnit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (!isCommercialUnit) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedCategory = UnitCategory.RESIDENTIAL }
+                            .testTag("unit_category_option_residential")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Apartment,
-                            contentDescription = null,
-                            tint = if (!isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Residential",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (!isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apartment,
+                                contentDescription = null,
+                                tint = if (!isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Residential",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (!isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isCommercialUnit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = if (isCommercialUnit) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { selectedCategory = UnitCategory.COMMERCIAL }
-                        .testTag("unit_category_option_commercial")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                if (showCommercialOption) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCommercialUnit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isCommercialUnit) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedCategory = UnitCategory.COMMERCIAL }
+                            .testTag("unit_category_option_commercial")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Storefront,
-                            contentDescription = null,
-                            tint = if (isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Commercial Shop",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storefront,
+                                contentDescription = null,
+                                tint = if (isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Commercial Shop",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isCommercialUnit) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -1240,22 +1271,6 @@ fun AddFlatTenantSheet(
                 )
             }
 
-            if (tenantName.isNotBlank() && (prefillFlat == null || !prefillFlat.isRentSettled)) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.22f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Starts as Rent Pending (full rent + bills if Due ₹ is blank) until marked received manually or synced via UPI.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
             val threeDaysAheadDay = remember { RentDueCalculator.suggestedDueDayInThreeDays() }
             val parsedDueDay = (rentDueDayText.toIntOrNull() ?: 1).coerceIn(1, 31)
 
@@ -1308,23 +1323,72 @@ fun AddFlatTenantSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val rentVal = monthlyRentText.toLongOrNull() ?: 0L
+            val depositVal = depositText.toLongOrNull() ?: 0L
+            val pendingVal = pendingText.toLongOrNull() ?: 0L
+            val rentIncreaseVal = (rentIncreaseText.toLongOrNull() ?: 0L).coerceIn(0L, 10_000_000L)
+            val waterVal = waterBillText.toLongOrNull() ?: 0L
+            val commonElecVal = commonElecText.toLongOrNull() ?: 0L
+            val dueDayVal = (rentDueDayText.toIntOrNull() ?: 1).coerceIn(1, 31)
+            val preservedPrevMeter = prefillFlat?.prevMeterReading ?: 0L
+            val preservedCurrMeter = prefillFlat?.currMeterReading ?: 0L
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
-                    value = prevMeterText,
-                    onValueChange = { prevMeterText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Prev Meter") },
+                    value = rentIncreaseText,
+                    onValueChange = { rentIncreaseText = it.filter { ch -> ch.isDigit() }.take(8) },
+                    label = { Text("Increase in Rent ₹ (From $nextMonthLabel onwards)") },
+                    placeholder = { Text("Optional • e.g. 500 or 1000") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    supportingText = {
+                        Text(
+                            text = if (rentIncreaseVal > 0L) {
+                                "Auto-bills ${formatInr(rentVal + rentIncreaseVal)}/mo (+${formatInr(rentIncreaseVal)}) from $nextMonthLabel onwards. Current month stays ${formatInr(rentVal)}."
+                            } else {
+                                "Optional • Added automatically to monthly bills from $nextMonthLabel onwards"
+                            }
+                        )
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("flat_rent_increase_input")
                 )
-                OutlinedTextField(
-                    value = currMeterText,
-                    onValueChange = { currMeterText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Curr Meter") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
-                )
+                if (rentIncreaseVal > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("flat_rent_increase_preview")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Auto-Bill Scheduled: ${formatInr(rentVal)} → ${formatInr(rentVal + rentIncreaseVal)}/mo starting $nextMonthLabel",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1345,15 +1409,6 @@ fun AddFlatTenantSheet(
                     modifier = Modifier.weight(1f).testTag("flat_common_current_input")
                 )
             }
-
-            val rentVal = monthlyRentText.toLongOrNull() ?: 0L
-            val depositVal = depositText.toLongOrNull() ?: 0L
-            val pendingVal = pendingText.toLongOrNull() ?: 0L
-            val prevVal = prevMeterText.toLongOrNull() ?: 0L
-            val currVal = (currMeterText.toLongOrNull() ?: prevVal).coerceAtLeast(prevVal)
-            val waterVal = waterBillText.toLongOrNull() ?: 0L
-            val commonElecVal = commonElecText.toLongOrNull() ?: 0L
-            val dueDayVal = (rentDueDayText.toIntOrNull() ?: 1).coerceIn(1, 31)
 
             // Tenant UPI Auto-Pay, Aadhaar KYC & Auto-Allocated Rental Agreement
             Surface(
@@ -1547,150 +1602,6 @@ fun AddFlatTenantSheet(
                             )
                         }
                     }
-
-                    // Auto-Allocated Rental Agreement Section
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("rental_agreement_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Rental Agreement (Auto-Named from Form)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (allocatedAgreementName.isNotBlank()) {
-                                            allocatedAgreementName
-                                        } else {
-                                            "Fill Unit No & Tenant Name to allocate PDF name"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (allocatedAgreementName.isNotBlank()) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.testTag("rental_agreement_filename")
-                                    )
-                                }
-                            }
-
-                            if (allocatedAgreementName.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { autoGenerateAgreement = !autoGenerateAgreement }
-                                ) {
-                                    Checkbox(
-                                        checked = autoGenerateAgreement,
-                                        onCheckedChange = { autoGenerateAgreement = it }
-                                    )
-                                    Text(
-                                        text = "Auto-generate Rental Agreement PDF on save",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val pdfFile = TenantDocumentManager.generateRentalAgreementPdf(
-                                                context = context,
-                                                property = property,
-                                                flatNumber = flatNumber,
-                                                unitCategory = selectedCategory,
-                                                unitSubtitle = unitSubtitle,
-                                                tenantName = tenantName,
-                                                tenantPhone = tenantPhone,
-                                                aadhaarNumber = aadhaarNumber,
-                                                tenantUpiId = tenantUpiId,
-                                                monthlyRent = rentVal,
-                                                depositHeld = depositVal,
-                                                rentDueDay = dueDayVal,
-                                                uscNumber = uscNumber,
-                                                ownerName = ownerName
-                                            )
-                                            if (pdfFile != null) {
-                                                agreementStatusNote = "Generated ${pdfFile.name}"
-                                                onOpenAgreementPdf?.invoke(pdfFile)
-                                                    ?: TenantDocumentManager.openAgreementPdf(context, pdfFile)
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("generate_agreement_pdf_button"),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Preview PDF", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val pdfFile = TenantDocumentManager.generateRentalAgreementPdf(
-                                                context = context,
-                                                property = property,
-                                                flatNumber = flatNumber,
-                                                unitCategory = selectedCategory,
-                                                unitSubtitle = unitSubtitle,
-                                                tenantName = tenantName,
-                                                tenantPhone = tenantPhone,
-                                                aadhaarNumber = aadhaarNumber,
-                                                tenantUpiId = tenantUpiId,
-                                                monthlyRent = rentVal,
-                                                depositHeld = depositVal,
-                                                rentDueDay = dueDayVal,
-                                                uscNumber = uscNumber,
-                                                ownerName = ownerName
-                                            )
-                                            if (pdfFile != null) {
-                                                agreementStatusNote = "Ready to share ${pdfFile.name}"
-                                                val unitLbl = "${selectedCategory.unitPrefix} $flatNumber"
-                                                onShareAgreementPdf?.invoke(pdfFile, tenantName, unitLbl)
-                                                    ?: TenantDocumentManager.shareAgreementPdf(context, pdfFile, tenantName, unitLbl)
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("share_agreement_pdf_button"),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Share PDF", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                if (agreementStatusNote.isNotBlank()) {
-                                    Text(
-                                        text = agreementStatusNote,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -1725,7 +1636,7 @@ fun AddFlatTenantSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Chat,
+                            imageVector = Icons.AutoMirrored.Rounded.Chat,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
@@ -1737,7 +1648,7 @@ fun AddFlatTenantSheet(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Automated PDF rent bills, reminders & payment receipts",
+                                text = "WhatsApp number for sharing monthly rent bills & receipts",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
@@ -1905,29 +1816,140 @@ fun AddFlatTenantSheet(
                 }
             }
 
+            if (isNewTenantFlow) {
+                val previewSmsPhone = remember(tenantPhone, whatsappNumber, whatsappCountryCode) {
+                    val candidate = tenantPhone.trim().ifBlank { whatsappNumber.trim() }
+                    AutoBillSmsDispatcher.sanitizePhoneForSms(candidate, whatsappCountryCode)
+                }
+                val previewWelcomeText = remember(
+                    property.name,
+                    property.upiId,
+                    selectedCategory,
+                    flatNumber,
+                    tenantName,
+                    rentVal,
+                    depositVal,
+                    dueDayVal
+                ) {
+                    PlatformActions.buildSmsWelcomeTenantText(
+                        property = property,
+                        unitPrefix = selectedCategory.unitPrefix,
+                        flatNumber = flatNumber.ifBlank { "101" },
+                        tenantName = tenantName.ifBlank { "Tenant" },
+                        monthlyRent = rentVal,
+                        depositHeld = depositVal,
+                        rentDueDay = dueDayVal
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sendWelcomeSms) MintFixed.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (sendWelcomeSms) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tenant_auto_welcome_sms_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sms,
+                                contentDescription = "Automatic Welcome SMS",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-Send Welcome SMS",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (previewSmsPhone.isNotBlank()) {
+                                        "Automatically texts tenant at $previewSmsPhone on save"
+                                    } else {
+                                        "Enter tenant mobile number above to auto-send welcome SMS"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Switch(
+                                checked = sendWelcomeSms,
+                                onCheckedChange = { sendWelcomeSms = it },
+                                modifier = Modifier.testTag("tenant_auto_welcome_sms_switch")
+                            )
+                        }
+                        if (sendWelcomeSms) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = previewWelcomeText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Auto-Filled Rental Agreement (Residential 15-Clause / Commercial 13-Clause 3-Page PDF)
+            val allocatedAgreementName = if (flatNumber.isNotBlank() && tenantName.isNotBlank()) {
+                TenantDocumentManager.allocateRentalAgreementFileName(
+                    unitCategory = selectedCategory,
+                    flatNumber = flatNumber,
+                    tenantName = tenantName
+                )
+            } else {
+                ""
+            }
+            AddTenantRentalAgreementSection(
+                property = property,
+                prefillFlatId = prefillFlat?.id,
+                selectedCategory = selectedCategory,
+                flatNumber = flatNumber,
+                unitSubtitle = unitSubtitle,
+                tenantName = tenantName,
+                tenantPhone = tenantPhone.trim().ifBlank { whatsappNumber.trim() },
+                aadhaarNumber = aadhaarNumber,
+                monthlyRent = rentVal,
+                depositHeld = depositVal,
+                rentDueDay = dueDayVal,
+                autoGenerateAgreement = autoGenerateAgreement,
+                onAutoGenerateChange = { autoGenerateAgreement = it },
+                draft = agreementDraft,
+                onDraftChange = { agreementDraft = it },
+                onOpenAgreementPdf = onOpenAgreementPdf,
+                onShareAgreementPdf = onShareAgreementPdf
+            )
+
             Button(
                 onClick = {
-                    val agreementToSave = if (tenantName.isNotBlank()) allocatedAgreementName else ""
-                    if (autoGenerateAgreement && agreementToSave.isNotBlank()) {
-                        TenantDocumentManager.generateRentalAgreementPdf(
-                            context = context,
-                            property = property,
-                            flatNumber = flatNumber,
-                            unitCategory = selectedCategory,
-                            unitSubtitle = unitSubtitle,
-                            tenantName = tenantName,
-                            tenantPhone = tenantPhone,
-                            aadhaarNumber = aadhaarNumber,
-                            tenantUpiId = tenantUpiId,
-                            monthlyRent = rentVal,
-                            depositHeld = depositVal,
-                            rentDueDay = dueDayVal,
-                            uscNumber = uscNumber,
-                            ownerName = ownerName
-                        )
-                    }
                     val effectiveWaNumber = whatsappNumber.trim().ifBlank { tenantPhone.trim() }
                     val effectiveTenantPhone = tenantPhone.trim().ifBlank { effectiveWaNumber }
+                    val shouldGenerateAgreement = autoGenerateAgreement && flatNumber.isNotBlank() && tenantName.isNotBlank()
+                    val resolvedOccupation = agreementDraft.tenantOccupation.trim().ifBlank {
+                        if (isCommercialUnit) "Business" else ""
+                    }
+                    val resolvedBusiness = agreementDraft.businessName.trim().ifBlank {
+                        if (isCommercialUnit) unitSubtitle.trim().ifBlank { tenantName.trim() } else ""
+                    }
                     if (onSaveFlatWithKyc != null) {
                         onSaveFlatWithKyc(
                             TenantFormSubmission(
@@ -1940,25 +1962,35 @@ fun AddFlatTenantSheet(
                                 depositHeld = depositVal,
                                 uscNumber = uscNumber,
                                 pendingAmount = pendingVal,
-                                prevMeter = prevVal,
-                                currMeter = currVal,
+                                prevMeter = preservedPrevMeter,
+                                currMeter = preservedCurrMeter,
                                 waterBill = waterVal,
                                 commonElectricityAmount = commonElecVal,
                                 rentDueDay = dueDayVal,
                                 unitCategory = selectedCategory,
                                 aadhaarNumber = aadhaarNumber,
                                 aadhaarDocName = effectiveAadhaarDoc,
-                                rentalAgreementName = agreementToSave,
+                                rentalAgreementName = if (shouldGenerateAgreement) allocatedAgreementName else prefillFlat?.rentalAgreementName.orEmpty(),
                                 tenantUpiId = tenantUpiId.trim().lowercase(),
                                 paymentSenderName = paymentSenderName.trim(),
-                                generateAgreementPdf = autoGenerateAgreement,
+                                generateAgreementPdf = shouldGenerateAgreement,
                                 whatsappCountryCode = WhatsAppBillingFormatter.normalizeCountryCode(whatsappCountryCode),
                                 whatsappNumber = effectiveWaNumber,
                                 whatsappOptIn = whatsappOptIn,
                                 whatsappNotificationsEnabled = whatsappNotificationsEnabled && whatsappOptIn,
                                 whatsappSendBills = whatsappSendBills,
                                 whatsappSendReminders = whatsappSendReminders,
-                                whatsappSendReceipts = whatsappSendReceipts
+                                whatsappSendReceipts = whatsappSendReceipts,
+                                nextMonthRentIncrease = rentIncreaseVal,
+                                sendWelcomeSms = sendWelcomeSms,
+                                agreementDate = agreementDraft.executionDate.trim().ifBlank { TenantAgreementProfileStore.todayDateString() },
+                                commencementDate = agreementDraft.commencementDate.trim().ifBlank { TenantAgreementProfileStore.todayDateString() },
+                                agreementDurationMonths = agreementDraft.durationMonths.coerceIn(1, 120),
+                                tenantAge = agreementDraft.tenantAge.trim(),
+                                tenantOccupation = resolvedOccupation,
+                                tenantFatherName = agreementDraft.tenantFatherName.trim(),
+                                businessName = resolvedBusiness,
+                                tenantPermanentAddress = agreementDraft.tenantPermanentAddress.trim()
                             )
                         )
                     } else {
@@ -1972,8 +2004,8 @@ fun AddFlatTenantSheet(
                             depositVal,
                             uscNumber,
                             pendingVal,
-                            prevVal,
-                            currVal,
+                            preservedPrevMeter,
+                            preservedCurrMeter,
                             waterVal,
                             commonElecVal,
                             dueDayVal,
@@ -2117,17 +2149,6 @@ fun TenantStatementSheet(
     val aadhaarBitmap = remember(flat.aadhaarDocName) {
         TenantDocumentManager.loadAadhaarBitmap(context, flat.aadhaarDocName)
     }
-    val agreementName = remember(flat.rentalAgreementName, flat.flatNumber, flat.tenantName, flat.unitCategory) {
-        flat.rentalAgreementName.ifBlank {
-            if (flat.tenantName.isNotBlank()) {
-                TenantDocumentManager.allocateRentalAgreementFileName(
-                    flat.unitCategoryEnum,
-                    flat.flatNumber,
-                    flat.tenantName
-                )
-            } else ""
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2190,7 +2211,7 @@ fun TenantStatementSheet(
                 }
             }
 
-            // Tenant KYC, Aadhaar, UPI Auto-Pay & Rental Agreement Card
+            // Tenant KYC, Aadhaar & UPI Auto-Pay Card
             if (flat.tenantName.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -2205,7 +2226,7 @@ fun TenantStatementSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "TENANT KYC, UPI AUTO-PAY & RENTAL AGREEMENT",
+                            text = "TENANT KYC & UPI AUTO-PAY",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -2225,9 +2246,6 @@ fun TenantStatementSheet(
                             "Tenant UPI ID:",
                             flat.tenantUpiId.ifBlank { "Not linked (tap Edit)" }
                         )
-                        if (agreementName.isNotBlank()) {
-                            InfoPairLine("Agreement PDF:", agreementName)
-                        }
                         if (aadhaarBitmap != null) {
                             Image(
                                 bitmap = aadhaarBitmap.asImageBitmap(),
@@ -2238,58 +2256,6 @@ fun TenantStatementSheet(
                                     .height(100.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             )
-                        }
-                        if (agreementName.isNotBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val file = TenantDocumentManager.ensureAgreementPdfForFlat(
-                                            context = context,
-                                            property = property,
-                                            flat = flat,
-                                            ownerName = ownerName
-                                        )
-                                        if (file != null) {
-                                            onOpenAgreementPdf?.invoke(file)
-                                                ?: TenantDocumentManager.openAgreementPdf(context, file)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("statement_preview_agreement_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Agreement PDF", style = MaterialTheme.typography.labelMedium)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val file = TenantDocumentManager.ensureAgreementPdfForFlat(
-                                            context = context,
-                                            property = property,
-                                            flat = flat,
-                                            ownerName = ownerName
-                                        )
-                                        if (file != null) {
-                                            val unitLbl = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
-                                            onShareAgreementPdf?.invoke(file, flat.tenantName, unitLbl)
-                                                ?: TenantDocumentManager.shareAgreementPdf(context, file, flat.tenantName, unitLbl)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("statement_share_agreement_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Share Lease", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
                         }
                     }
                 }
@@ -2352,7 +2318,7 @@ fun TenantStatementSheet(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Chat,
+                                    imageVector = Icons.AutoMirrored.Rounded.Chat,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
@@ -2500,7 +2466,7 @@ fun TenantStatementSheet(
                                     .testTag("profile_open_whatsapp_settings_screen_button"),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Open Full WhatsApp Settings")
                             }

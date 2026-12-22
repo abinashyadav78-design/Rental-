@@ -9,13 +9,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.example.data.RentLedgerRepository
 import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PropertyConfig
+import androidx.compose.ui.test.hasTestTag
+import com.example.ui.DispatchQueueFilter
 import com.example.ui.RentLedgerDashboardData
 import com.example.ui.TenantFilterTab
 import com.example.ui.components.CommonCurrentBillSheet
+import com.example.ui.screens.BillsWhatsAppScreen
 import com.example.ui.screens.TenantsScreen
 import com.example.ui.theme.RentLedgerTheme
 import com.example.util.PlatformActions
@@ -30,7 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
 class CommonCurrentBillTest {
 
     @get:Rule
@@ -152,8 +157,40 @@ class CommonCurrentBillTest {
     }
 
     @Test
-    fun `tenants screen displays common current bill card and flat share badges`() {
+    fun `bills quick shortcut opens common current modal and expanded flat shows common share`() {
         var modalOpened = false
+        val property = sampleProperty().copy(
+            commonCurrentBillTotal = 800L,
+            commonCurrentBillSplitEqual = true
+        )
+        val data = dashboardData(property, sampleFlats())
+
+        composeTestRule.setContent {
+            RentLedgerTheme {
+                BillsWhatsAppScreen(
+                    data = data,
+                    queueFilter = DispatchQueueFilter.ALL,
+                    onCycleQueueFilter = {},
+                    onOpenNewCycleModal = {},
+                    onDispatchBill = { _, _ -> },
+                    onOpenTsspdclModal = {},
+                    onViewDispatchReceipt = {},
+                    onOpenCommonCurrentModal = { modalOpened = true }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("bills_whatsapp_list")
+            .performScrollToNode(hasTestTag("bills_quick_common_current"))
+        composeTestRule.onNodeWithTag("bills_quick_common_current").assertIsDisplayed()
+        composeTestRule.onNodeWithText("₹400/flat").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bills_quick_common_current").performClick()
+        assertTrue(modalOpened)
+    }
+
+    @Test
+    fun `tenants screen accordion displays common current share for residential flat`() {
         val property = sampleProperty().copy(
             commonCurrentBillTotal = 800L,
             commonCurrentBillSplitEqual = true
@@ -178,7 +215,6 @@ class CommonCurrentBillTest {
                     onSendWhatsApp = {},
                     onOpenPastTenants = {},
                     onOpenStatement = {},
-                    onOpenCommonCurrentModal = { modalOpened = true },
                     onSwitchPropertyClick = {}
                 )
             }
@@ -186,19 +222,13 @@ class CommonCurrentBillTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasText("Common Current Bill"))
-        composeTestRule.onNodeWithTag("common_current_bill_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Per Flat: ₹400").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("open_common_current_bill_button").performClick()
-        assertTrue(modalOpened)
+            .performScrollToNode(hasTestTag("tenant_card_accordion_101"))
+        composeTestRule.onNodeWithTag("tenant_card_accordion_101").performClick()
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasText("Common Current Added: ₹400"))
-        composeTestRule.onNodeWithText("Common Current Added: ₹400").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasText("Common Current: ₹400"))
+            .performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Common Current: ₹400").assertIsDisplayed()
     }
 

@@ -122,6 +122,12 @@ class FreshLedgerRobolectricTest {
         composeTestRule.onNodeWithText("Rent Target: Not configured").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasText("Urgent Collections"))
+        composeTestRule.onNodeWithText("No tenants added yet").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("dashboard_urgent_accordion_header").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("dashboard_list")
             .performScrollToNode(hasText("No tenants added yet"))
         composeTestRule.onNodeWithText("No tenants added yet").assertIsDisplayed()
 
@@ -161,8 +167,8 @@ class FreshLedgerRobolectricTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasText("No flats or tenants yet"))
-        composeTestRule.onNodeWithText("No flats or tenants yet").assertIsDisplayed()
+            .performScrollToNode(hasText("No residential flats yet"))
+        composeTestRule.onNodeWithText("No residential flats yet").assertIsDisplayed()
         composeTestRule.onNodeWithText("Add First Flat / Tenant").performClick()
         assertTrue(addFlatOpened)
     }

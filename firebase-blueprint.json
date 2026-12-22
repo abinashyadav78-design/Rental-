@@ -58,6 +58,11 @@
           "enum": ["ALL", "RESIDENTIAL", "COMMERCIAL"],
           "description": "Which occupied tenant group receives the common current bill split"
         },
+        "propertyUnitType": {
+          "type": "string",
+          "enum": ["RESIDENTIAL_ONLY", "COMMERCIAL_ONLY", "BOTH"],
+          "description": "Whether the property has only residential units, only commercial units, or both"
+        },
         "electricityState": { "type": "string", "description": "Selected Indian State or UT for electricity billing" },
         "electricityBoardId": { "type": "string", "description": "Selected Indian DISCOM electricity board identifier" },
         "commonMeterConsumerNo": { "type": "string", "description": "Common-area electricity meter consumer / CA / USC number" },
@@ -100,6 +105,8 @@
           "description": "Ledger payment status"
         },
         "monthlyRent": { "type": "integer", "description": "Monthly rent in INR" },
+        "nextMonthRentIncrease": { "type": "integer", "description": "Scheduled monthly rent increase in INR applied automatically from next month onwards" },
+        "rentIncreaseEffectiveMonth": { "type": "string", "description": "Cycle month label (e.g. Jan 2027) when the scheduled rent increase takes effect" },
         "advanceAmount": { "type": "integer", "description": "Advance credit balance in INR" },
         "pendingAmount": { "type": "integer", "description": "Outstanding balance in INR" },
         "depositHeld": { "type": "integer", "description": "Security deposit held in INR" },
@@ -133,6 +140,11 @@
         },
         "aadhaarNumber": { "type": "string", "description": "Tenant 12-digit Aadhaar number (stored masked or formatted)" },
         "aadhaarDocName": { "type": "string", "description": "Local filename of attached Aadhaar card image" },
+        "tenantDocuments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Serialized list of uploaded tenant KYC documents and photos (Aadhaar card, tenant photo, ID proof, agreement, etc.)"
+        },
         "rentalAgreementName": { "type": "string", "description": "Auto-allocated Rental Agreement PDF filename for the tenant" },
         "tenantUpiId": { "type": "string", "description": "Tenant UPI ID used for automatic UPI payment detection and matching" },
         "paymentSenderName": { "type": "string", "description": "Notification sender name(s) placed in Tenants form to auto-match incoming payment alerts and update Dashboard rent received" },
@@ -475,6 +487,127 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PaymentGatewayConfig": {
+      "title": "PaymentGatewayConfig",
+      "description": "Non-secret Razorpay payment gateway preferences, AutoPay rail selection, HTTPS Cloud Functions base URL, and public subscription plan IDs for Monthly, 3 Months, 6 Months, and 1 Year plans.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "provider": { "type": "string", "enum": ["RAZORPAY"], "description": "Configured payment gateway provider" },
+        "mode": { "type": "string", "enum": ["TEST", "LIVE"], "description": "Gateway execution mode" },
+        "currency": { "type": "string", "enum": ["INR"], "description": "Billing currency" },
+        "autoPayDefaultEnabled": { "type": "boolean", "description": "Default AutoPay recurring mandate toggle" },
+        "preferredAutoPayMethod": {
+          "type": "string",
+          "enum": ["UPI_AUTOPAY", "CARD_EMANDATE", "NETBANKING_ENACH"],
+          "description": "Preferred AutoPay recurring mandate rail"
+        },
+        "functionsBaseUrl": { "type": "string", "description": "Deployed Firebase Cloud Functions v2 HTTPS base URL" },
+        "monthlyPlanId": { "type": "string", "description": "Public Razorpay Plan ID for 1-month subscription" },
+        "quarterlyPlanId": { "type": "string", "description": "Public Razorpay Plan ID for 3-month subscription" },
+        "halfYearlyPlanId": { "type": "string", "description": "Public Razorpay Plan ID for 6-month subscription" },
+        "yearlyPlanId": { "type": "string", "description": "Public Razorpay Plan ID for 1-year subscription" },
+        "monthlyPriceInr": { "type": "integer", "description": "Monthly subscription price in INR" },
+        "quarterlyPriceInr": { "type": "integer", "description": "3-month subscription price in INR" },
+        "halfYearlyPriceInr": { "type": "integer", "description": "6-month subscription price in INR" },
+        "yearlyPriceInr": { "type": "integer", "description": "1-year subscription price in INR" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": [
+        "userId",
+        "provider",
+        "mode",
+        "currency",
+        "autoPayDefaultEnabled",
+        "preferredAutoPayMethod",
+        "functionsBaseUrl",
+        "monthlyPlanId",
+        "quarterlyPlanId",
+        "halfYearlyPlanId",
+        "yearlyPlanId",
+        "monthlyPriceInr",
+        "quarterlyPriceInr",
+        "halfYearlyPriceInr",
+        "yearlyPriceInr",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubscriptionRecord": {
+      "title": "SubscriptionRecord",
+      "description": "Server-verified owner subscription state and AutoPay mandate metadata written exclusively by Firebase Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "provider": { "type": "string", "enum": ["RAZORPAY"] },
+        "mode": { "type": "string", "enum": ["TEST", "LIVE"] },
+        "planTier": { "type": "string", "enum": ["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"] },
+        "planLabel": { "type": "string" },
+        "intervalMonths": { "type": "integer" },
+        "amountInr": { "type": "integer" },
+        "currency": { "type": "string" },
+        "autoPayEnabled": { "type": "boolean" },
+        "paymentMethod": { "type": "string", "enum": ["UPI_AUTOPAY", "CARD_EMANDATE", "NETBANKING_ENACH"] },
+        "status": {
+          "type": "string",
+          "enum": ["CREATED", "AUTHENTICATED", "ACTIVE", "PENDING", "HALTED", "PAUSED", "CANCELLED", "COMPLETED", "EXPIRED"]
+        },
+        "gatewaySubscriptionId": { "type": "string" },
+        "gatewayPlanId": { "type": "string" },
+        "checkoutUrl": { "type": "string" },
+        "mandateReference": { "type": "string" },
+        "currentPeriodStartMillis": { "type": "integer" },
+        "currentPeriodEndMillis": { "type": "integer" },
+        "nextBillingAtMillis": { "type": "integer" },
+        "paidCount": { "type": "integer" },
+        "totalCount": { "type": "integer" },
+        "lastPaymentId": { "type": "string" },
+        "lastEventType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "provider",
+        "planTier",
+        "intervalMonths",
+        "amountInr",
+        "autoPayEnabled",
+        "status",
+        "gatewaySubscriptionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubscriptionPaymentRecord": {
+      "title": "SubscriptionPaymentRecord",
+      "description": "Immutable server-verified subscription billing and AutoPay debit receipt written exclusively by Firebase Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "gatewayPaymentId": { "type": "string" },
+        "gatewaySubscriptionId": { "type": "string" },
+        "planTier": { "type": "string", "enum": ["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"] },
+        "planLabel": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "currency": { "type": "string" },
+        "status": { "type": "string", "enum": ["CAPTURED", "AUTHORIZED", "FAILED", "REFUNDED"] },
+        "autoPayCharge": { "type": "boolean" },
+        "paymentMethod": { "type": "string" },
+        "paidAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "gatewayPaymentId",
+        "planTier",
+        "amountInr",
+        "status",
+        "paidAtMillis",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -513,6 +646,18 @@
     "/users/{userId}/whatsappMessages/{messageId}": {
       "schema": { "$ref": "#/entities/WhatsAppMessageLog" },
       "description": "WhatsApp Business Cloud API delivery logs and webhook status tracking"
+    },
+    "/users/{userId}/paymentGatewayConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PaymentGatewayConfig" },
+      "description": "Non-secret payment gateway settings, AutoPay defaults, and Razorpay plan IDs"
+    },
+    "/users/{userId}/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/SubscriptionRecord" },
+      "description": "Server-verified owner subscription status and AutoPay mandate records (read-only for client)"
+    },
+    "/users/{userId}/subscriptionPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPaymentRecord" },
+      "description": "Server-verified subscription payment and AutoPay charge history (read-only for client)"
     }
   }
 }

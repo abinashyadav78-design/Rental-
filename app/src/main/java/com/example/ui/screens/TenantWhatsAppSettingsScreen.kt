@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.rounded.MarkChatRead
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -175,8 +175,10 @@ fun TenantWhatsAppSettingsScreen(
                 item(key = "wa_settings_hero") {
                     EmeraldHeroCard {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -635,7 +637,7 @@ fun TenantWhatsAppSettingsScreen(
                             )
 
                             WhatsAppSettingToggleRow(
-                                icon = Icons.Rounded.ReceiptLong,
+                                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                                 title = "Payment Confirmation Receipts",
                                 subtitle = "Send instant confirmation when rent is recorded",
                                 checked = sendReceipts && effectiveNotificationsEnabled,

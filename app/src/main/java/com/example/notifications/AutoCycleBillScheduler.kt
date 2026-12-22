@@ -47,6 +47,52 @@ object AutoCycleBillScheduler {
         return scheduleDay.coerceIn(1, maxDay)
     }
 
+    fun parseCycleMonthYear(cycleMonth: String): Pair<Int, Int>? {
+        val trimmed = cycleMonth.trim()
+        if (trimmed.isBlank()) return null
+        val patterns = listOf("MMM yyyy", "MMMM yyyy", "yyyy-MM")
+        for (pattern in patterns) {
+            try {
+                val sdf = SimpleDateFormat(pattern, Locale.ENGLISH).apply { isLenient = false }
+                val date = sdf.parse(trimmed) ?: continue
+                val cal = Calendar.getInstance().apply { time = date }
+                return cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
+            } catch (_: Exception) {
+                // Try next supported cycle month pattern
+            }
+        }
+        return null
+    }
+
+    fun nextCycleMonthLabel(
+        currentCycleMonth: String,
+        now: Calendar = Calendar.getInstance()
+    ): String {
+        val parsed = parseCycleMonthYear(currentCycleMonth)
+        val baseCal = (now.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (parsed != null) {
+                set(Calendar.YEAR, parsed.first)
+                set(Calendar.MONTH, parsed.second)
+            }
+            add(Calendar.MONTH, 1)
+        }
+        return formatCycleMonth(baseCal)
+    }
+
+    fun isCycleAtOrAfter(targetCycleMonth: String, effectiveMonth: String): Boolean {
+        val cleanEffective = effectiveMonth.trim()
+        if (cleanEffective.isBlank()) return true
+        val targetYm = parseCycleMonthYear(targetCycleMonth) ?: return true
+        val effYm = parseCycleMonthYear(cleanEffective) ?: return true
+        return targetYm.first > effYm.first ||
+            (targetYm.first == effYm.first && targetYm.second >= effYm.second)
+    }
+
     fun evaluate(
         property: PropertyConfig,
         occupiedCount: Int,
@@ -130,7 +176,7 @@ class AutoCycleBillWorker(
 
             val properties = propsSnapshot.documents.mapNotNull { doc ->
                 doc.toObject(PropertyConfig::class.java)
-            }.filter { it.autoDispatchEnabled }
+            }
 
             if (properties.isEmpty()) {
                 return Result.success()
@@ -151,7 +197,16 @@ class AutoCycleBillWorker(
                 val occupiedFlats = allFlats.filter {
                     it.propertyId == property.id && it.flatStatusEnum != FlatStatus.VACANT
                 }
-                val eval = AutoCycleBillScheduler.evaluate(property, occupiedFlats.size, now)
+                val hasScheduledRentIncrease = occupiedFlats.any { it.nextMonthRentIncrease > 0L }
+                if (!property.autoDispatchEnabled && !hasScheduledRentIncrease) {
+                    return@forEach
+                }
+                val effectiveProperty = if (hasScheduledRentIncrease) {
+                    property.copy(autoDispatchEnabled = true)
+                } else {
+                    property
+                }
+                val eval = AutoCycleBillScheduler.evaluate(effectiveProperty, occupiedFlats.size, now)
                 if (eval.shouldGenerateNow) {
                     val result = repository.generateCycleBills(
                         userId = uid,
@@ -161,11 +216,32 @@ class AutoCycleBillWorker(
                     )
                     val count = result.getOrDefault(0)
                     if (count > 0) {
+                        var smsSentCount = 0
+                        if (AutoBillSmsDispatcher.canSendAutoSms(applicationContext)) {
+                            val smsBatch = AutoBillSmsDispatcher.dispatchGeneratedCycleBills(
+                                context = applicationContext,
+                                property = property,
+                                cycleMonth = eval.targetCycleMonth,
+                                occupiedFlats = occupiedFlats
+                            )
+                            smsSentCount = smsBatch.sentFlats.size
+                            smsBatch.sentFlats.forEach { (flat, phone) ->
+                                if (flat.id.isNotBlank()) {
+                                    repository.dispatchBill(
+                                        userId = uid,
+                                        flatId = flat.id,
+                                        channel = "SMS",
+                                        detailOverride = "Auto-SMS sent to $phone (${eval.targetCycleMonth})"
+                                    )
+                                }
+                            }
+                        }
                         RentDueNotificationHelper.postAutoCycleBillsGeneratedNotification(
                             context = applicationContext,
                             propertyName = property.name,
                             cycleMonth = eval.targetCycleMonth,
-                            generatedCount = count
+                            generatedCount = count,
+                            autoSmsSentCount = smsSentCount
                         )
                     }
                 }

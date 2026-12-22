@@ -59,7 +59,8 @@ service cloud.firestore {
              (!('electricityBoardId' in data) || (data.electricityBoardId is string && data.electricityBoardId.size() <= 40)) &&
              (!('commonMeterConsumerNo' in data) || (data.commonMeterConsumerNo is string && data.commonMeterConsumerNo.size() <= 40)) &&
              (!('autoDispatchDay' in data) || (data.autoDispatchDay is int && data.autoDispatchDay >= 1 && data.autoDispatchDay <= 31)) &&
-             (!('autoDispatchMonth' in data) || (data.autoDispatchMonth is string && data.autoDispatchMonth.size() <= 30));
+             (!('autoDispatchMonth' in data) || (data.autoDispatchMonth is string && data.autoDispatchMonth.size() <= 30)) &&
+             (!('propertyUnitType' in data) || (data.propertyUnitType is string && data.propertyUnitType in ['RESIDENTIAL_ONLY', 'COMMERCIAL_ONLY', 'BOTH']));
     }
 
     function isValidFlatUnit(data, userId) {
@@ -92,6 +93,7 @@ service cloud.firestore {
              (!('unitCategory' in data) || (data.unitCategory is string && data.unitCategory in ['RESIDENTIAL', 'COMMERCIAL'])) &&
              (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20)) &&
              (!('aadhaarDocName' in data) || (data.aadhaarDocName is string && data.aadhaarDocName.size() <= 120)) &&
+             (!('tenantDocuments' in data) || (data.tenantDocuments is list && data.tenantDocuments.size() <= 25)) &&
              (!('rentalAgreementName' in data) || (data.rentalAgreementName is string && data.rentalAgreementName.size() <= 120)) &&
              (!('tenantUpiId' in data) || (data.tenantUpiId is string && data.tenantUpiId.size() <= 80)) &&
              (!('paymentSenderName' in data) || (data.paymentSenderName is string && data.paymentSenderName.size() <= 100)) &&
@@ -105,7 +107,9 @@ service cloud.firestore {
              (!('electricityBillPaid' in data) || data.electricityBillPaid is bool) &&
              (!('electricityBillDueDate' in data) || (data.electricityBillDueDate is string && data.electricityBillDueDate.size() <= 40)) &&
              (!('electricityPaymentDetail' in data) || (data.electricityPaymentDetail is string && data.electricityPaymentDetail.size() <= 140)) &&
-             (!('electricityLastUpdatedMillis' in data) || (data.electricityLastUpdatedMillis is int && data.electricityLastUpdatedMillis >= 0));
+             (!('electricityLastUpdatedMillis' in data) || (data.electricityLastUpdatedMillis is int && data.electricityLastUpdatedMillis >= 0)) &&
+             (!('nextMonthRentIncrease' in data) || (data.nextMonthRentIncrease is int && data.nextMonthRentIncrease >= 0 && data.nextMonthRentIncrease <= 10000000)) &&
+             (!('rentIncreaseEffectiveMonth' in data) || (data.rentIncreaseEffectiveMonth is string && data.rentIncreaseEffectiveMonth.size() <= 30));
     }
 
     function isValidExpenseEntry(data, userId) {
@@ -217,6 +221,26 @@ service cloud.firestore {
              data.generatedAtMillis is int && data.generatedAtMillis >= 0;
     }
 
+    function isValidPaymentGatewayConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.provider is string && data.provider in ['RAZORPAY'] &&
+             data.mode is string && data.mode in ['TEST', 'LIVE'] &&
+             data.currency is string && data.currency in ['INR'] &&
+             data.autoPayDefaultEnabled is bool &&
+             data.preferredAutoPayMethod is string &&
+             data.preferredAutoPayMethod in ['UPI_AUTOPAY', 'CARD_EMANDATE', 'NETBANKING_ENACH'] &&
+             data.functionsBaseUrl is string && data.functionsBaseUrl.size() <= 200 &&
+             (data.functionsBaseUrl == '' || data.functionsBaseUrl.matches('^https://.*')) &&
+             data.monthlyPlanId is string && data.monthlyPlanId.size() <= 80 &&
+             data.quarterlyPlanId is string && data.quarterlyPlanId.size() <= 80 &&
+             data.halfYearlyPlanId is string && data.halfYearlyPlanId.size() <= 80 &&
+             data.yearlyPlanId is string && data.yearlyPlanId.size() <= 80 &&
+             data.monthlyPriceInr is int && data.monthlyPriceInr >= 1 && data.monthlyPriceInr <= 1000000 &&
+             data.quarterlyPriceInr is int && data.quarterlyPriceInr >= 1 && data.quarterlyPriceInr <= 1000000 &&
+             data.halfYearlyPriceInr is int && data.halfYearlyPriceInr >= 1 && data.halfYearlyPriceInr <= 1000000 &&
+             data.yearlyPriceInr is int && data.yearlyPriceInr >= 1 && data.yearlyPriceInr <= 1000000;
+    }
+
     match /users/{userId}/properties/{propertyId} {
       allow get: if isOwner(userId) && isValidId(propertyId);
       allow list: if isOwner(userId);
@@ -236,7 +260,7 @@ service cloud.firestore {
                          'commonCurrentBillTotal', 'commonCurrentBillSplitEqual',
                          'commonCurrentBillTargetScope',
                          'electricityState', 'electricityBoardId', 'commonMeterConsumerNo',
-                         'autoDispatchDay', 'autoDispatchMonth',
+                         'autoDispatchDay', 'autoDispatchMonth', 'propertyUnitType',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -256,7 +280,7 @@ service cloud.firestore {
                          'commonCurrentBillTotal', 'commonCurrentBillSplitEqual',
                          'commonCurrentBillTargetScope',
                          'electricityState', 'electricityBoardId', 'commonMeterConsumerNo',
-                         'autoDispatchDay', 'autoDispatchMonth',
+                         'autoDispatchDay', 'autoDispatchMonth', 'propertyUnitType',
                          'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(propertyId);
@@ -284,12 +308,13 @@ service cloud.firestore {
                          'electricityBillAmount', 'commonElectricityAmount', 'waterBillAmount',
                          'billDispatchStatus', 'billStatusDetail', 'idVerified', 'autoDebit',
                          'avatarKey', 'unitCategory', 'aadhaarNumber', 'aadhaarDocName',
-                         'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
+                         'tenantDocuments', 'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
                          'whatsappCountryCode', 'whatsappNumber', 'whatsappOptIn',
                          'whatsappNotificationsEnabled', 'whatsappSendBills',
                          'whatsappSendReminders', 'whatsappSendReceipts',
                          'electricityBillPaid', 'electricityBillDueDate',
                          'electricityPaymentDetail', 'electricityLastUpdatedMillis',
+                         'nextMonthRentIncrease', 'rentIncreaseEffectiveMonth',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -312,10 +337,11 @@ service cloud.firestore {
                          'electricityPaymentDetail', 'electricityLastUpdatedMillis',
                          'billDispatchStatus', 'billStatusDetail', 'idVerified', 'autoDebit',
                          'avatarKey', 'unitCategory', 'aadhaarNumber', 'aadhaarDocName',
-                         'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
+                         'tenantDocuments', 'rentalAgreementName', 'tenantUpiId', 'paymentSenderName',
                          'whatsappCountryCode', 'whatsappNumber', 'whatsappOptIn',
                          'whatsappNotificationsEnabled', 'whatsappSendBills',
                          'whatsappSendReminders', 'whatsappSendReceipts',
+                         'nextMonthRentIncrease', 'rentIncreaseEffectiveMonth',
                          'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(flatId);
@@ -589,6 +615,66 @@ service cloud.firestore {
                          'lastLoginAt', 'lastLoginAtMillis', 'loginCount', 'updatedAt'
                        ]);
       allow delete: if false;
+    }
+
+    // Non-secret payment gateway settings (provider, mode, AutoPay rail preference, public Razorpay Plan IDs).
+    // Private API secrets (RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET) are NEVER stored in Firestore.
+    match /users/{userId}/paymentGatewayConfig/{configId} {
+      allow get: if isOwner(userId) && isValidId(configId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'provider', 'mode', 'currency', 'autoPayDefaultEnabled',
+                         'preferredAutoPayMethod', 'functionsBaseUrl',
+                         'monthlyPlanId', 'quarterlyPlanId', 'halfYearlyPlanId', 'yearlyPlanId',
+                         'monthlyPriceInr', 'quarterlyPriceInr', 'halfYearlyPriceInr', 'yearlyPriceInr',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'provider', 'mode', 'currency', 'autoPayDefaultEnabled',
+                         'preferredAutoPayMethod', 'functionsBaseUrl',
+                         'monthlyPlanId', 'quarterlyPlanId', 'halfYearlyPlanId', 'yearlyPlanId',
+                         'monthlyPriceInr', 'quarterlyPriceInr', 'halfYearlyPriceInr', 'yearlyPriceInr',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPaymentGatewayConfig(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(configId) &&
+                       isValidPaymentGatewayConfig(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'provider', 'mode', 'currency', 'autoPayDefaultEnabled',
+                         'preferredAutoPayMethod', 'functionsBaseUrl',
+                         'monthlyPlanId', 'quarterlyPlanId', 'halfYearlyPlanId', 'yearlyPlanId',
+                         'monthlyPriceInr', 'quarterlyPriceInr', 'halfYearlyPriceInr', 'yearlyPriceInr',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(configId);
+    }
+
+    // Server-verified owner subscriptions & AutoPay mandates.
+    // Written exclusively by Firebase Cloud Functions (Admin SDK) after verified Razorpay API/webhook calls.
+    match /users/{userId}/subscriptions/{subscriptionId} {
+      allow get: if isOwner(userId) && isValidId(subscriptionId);
+      allow list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    // Immutable server-verified subscription payment receipts & AutoPay charge history.
+    match /users/{userId}/subscriptionPayments/{paymentId} {
+      allow get: if isOwner(userId) && isValidId(paymentId);
+      allow list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    // Server-only lookup index mapping Razorpay subscription/payment-link IDs to Firebase userId.
+    match /razorpaySubscriptionIndex/{gatewaySubscriptionId} {
+      allow read, write: if false;
     }
   }
 }

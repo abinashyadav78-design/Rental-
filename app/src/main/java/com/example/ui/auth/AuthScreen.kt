@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,10 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -100,12 +105,14 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -132,6 +139,39 @@ internal fun isPlayServicesError8OrTransient(error: Throwable): Boolean {
         msg.contains("statuscode=8") ||
         msg.contains("28436") ||
         msg.contains("28444")
+}
+
+internal fun isFatalFirebaseAuthSessionError(error: Throwable): Boolean {
+    val authEx = generateSequence(error) { it.cause }
+        .filterIsInstance<com.google.firebase.auth.FirebaseAuthException>()
+        .firstOrNull()
+    if (authEx is com.google.firebase.auth.FirebaseAuthInvalidUserException ||
+        authEx is com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+    ) {
+        return true
+    }
+    val code = authEx?.errorCode?.uppercase().orEmpty()
+    if (code in setOf(
+            "ERROR_USER_DISABLED",
+            "ERROR_USER_NOT_FOUND",
+            "ERROR_USER_TOKEN_EXPIRED",
+            "ERROR_INVALID_USER_TOKEN",
+            "ERROR_CREDENTIAL_ALREADY_IN_USE",
+            "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL"
+        )
+    ) {
+        return true
+    }
+    val msg = generateSequence(error) { it.cause }
+        .mapNotNull { it.message }
+        .joinToString(" | ")
+        .uppercase()
+    return msg.contains("USER_DISABLED") ||
+        msg.contains("USER_NOT_FOUND") ||
+        msg.contains("TOKEN_EXPIRED") ||
+        msg.contains("INVALID_USER_TOKEN") ||
+        msg.contains("INVALID_REFRESH_TOKEN") ||
+        msg.contains("USER_TOKEN_EXPIRED")
 }
 
 internal fun formatGoogleSignInError(error: Throwable): String {
@@ -188,7 +228,14 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val authResult = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                try {
+                    authResult.user?.getIdToken(false)?.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (tokenErr: Exception) {
+                    Log.w("Auth", "Post-auto-sign-in token check skipped: ${tokenErr.message}")
+                }
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -261,7 +308,14 @@ fun onGoogleSignInClicked(
 
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val authResult = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                try {
+                    authResult.user?.getIdToken(false)?.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (tokenErr: Exception) {
+                    Log.w("Auth", "Post-sign-in token check skipped: ${tokenErr.message}")
+                }
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type returned by Credential Manager.")
@@ -302,15 +356,23 @@ fun signOutUser(
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    suppressAutoSignIn: Boolean = false,
+    initialErrorMessage: String? = null
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(initialErrorMessage) { mutableStateOf(initialErrorMessage) }
     var autoSignInJob by remember { mutableStateOf<Job?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var phoneState by remember { mutableStateOf(PhoneOtpUiState()) }
+    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var activeOtpRequestId by remember { mutableIntStateOf(0) }
+    var preferRecaptchaDirectly by remember { mutableStateOf(false) }
+    var pausedWhileSendingOtp by remember { mutableStateOf(false) }
 
     // Ensure crisp light system bar icons over the dark obsidian login screen
     DisposableEffect(view) {
@@ -324,13 +386,182 @@ fun AuthScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        autoSignInJob = attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Stay on interactive sign-in screen */ },
-            scope = scope
+    // Detect if the user returns from Chrome Custom Tabs reCAPTCHA without completing it
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (phoneState.isSendingOtp) {
+                        pausedWhileSendingOtp = true
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (pausedWhileSendingOtp && phoneState.isSendingOtp) {
+                        pausedWhileSendingOtp = false
+                        val resumeRequestId = activeOtpRequestId
+                        scope.launch {
+                            delay(6000L)
+                            if (activeOtpRequestId == resumeRequestId && phoneState.isSendingOtp) {
+                                activeOtpRequestId += 1
+                                phoneState = phoneState.copy(
+                                    isSendingOtp = false,
+                                    infoMessage = null
+                                )
+                                errorMessage = "Verification check closed before completing. Tap Send OTP to try again, or use Sign in with Google."
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(suppressAutoSignIn) {
+        if (!suppressAutoSignIn) {
+            autoSignInJob = attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = { /* Stay on interactive sign-in screen */ },
+                scope = scope
+            )
+        }
+    }
+
+    // Watchdog so "Sending OTP..." never hangs indefinitely if Play Integrity / reCAPTCHA stalls
+    LaunchedEffect(phoneState.isSendingOtp, activeOtpRequestId) {
+        if (!phoneState.isSendingOtp) return@LaunchedEffect
+        val watchedId = activeOtpRequestId
+        delay(8000L)
+        if (activeOtpRequestId == watchedId && phoneState.isSendingOtp) {
+            phoneState = phoneState.copy(
+                infoMessage = "Still waiting for device verification (Play Integrity / reCAPTCHA)…"
+            )
+        }
+        delay(17000L)
+        if (activeOtpRequestId == watchedId && phoneState.isSendingOtp) {
+            activeOtpRequestId += 1
+            pausedWhileSendingOtp = false
+            preferRecaptchaDirectly = true
+            phoneState = phoneState.copy(
+                isSendingOtp = false,
+                infoMessage = null
+            )
+            errorMessage = "OTP request timed out after 25s. Ensure your signing SHA-1 & SHA-256 are added in Firebase Console (gen-lang-client-0948872089) and Play Integrity API is enabled—then tap Send OTP to retry, or use Sign in with Google."
+        }
+    }
+
+    // Countdown timer for SMS OTP resend button
+    LaunchedEffect(phoneState.resendCountdownSeconds) {
+        if (phoneState.resendCountdownSeconds > 0) {
+            delay(1000L)
+            phoneState = phoneState.copy(
+                resendCountdownSeconds = (phoneState.resendCountdownSeconds - 1).coerceAtLeast(0)
+            )
+        }
+    }
+
+    fun cancelActiveOtpSend() {
+        activeOtpRequestId += 1
+        pausedWhileSendingOtp = false
+        try {
+            Firebase.auth.firebaseAuthSettings.forceRecaptchaFlowForTesting(false)
+        } catch (_: Exception) {
+        }
+        phoneState = phoneState.copy(
+            isSendingOtp = false,
+            infoMessage = null
+        )
+        errorMessage = "OTP request cancelled. Check your mobile number and tap Send OTP to retry, or use Sign in with Google."
+    }
+
+    fun triggerPhoneOtpSend(useResendToken: Boolean) {
+        if (isLoading || phoneState.isBusy) return
+        val (e164Phone, validationError) = validateAndFormatPhoneForOtp(
+            countryCode = phoneState.countryCode,
+            rawPhone = phoneState.phoneNumber
+        )
+        if (validationError != null || e164Phone == null) {
+            errorMessage = validationError ?: "Please enter a valid mobile number."
+            return
+        }
+        val activity = context.findActivity()
+        if (activity == null) {
+            errorMessage = "Unable to launch phone verification right now. Please try again."
+            return
+        }
+        errorMessage = null
+        val requestId = activeOtpRequestId + 1
+        activeOtpRequestId = requestId
+        pausedWhileSendingOtp = false
+        val displayPhone = formatDisplayPhone(phoneState.countryCode, phoneState.phoneNumber)
+        phoneState = phoneState.copy(
+            isSendingOtp = true,
+            infoMessage = "Verifying device & requesting SMS OTP…"
+        )
+        startPhoneNumberVerification(
+            activity = activity,
+            e164PhoneNumber = e164Phone,
+            resendToken = if (useResendToken) resendToken else null,
+            scope = scope,
+            preferRecaptchaDirectly = preferRecaptchaDirectly,
+            onStatusUpdate = { statusMsg ->
+                if (activeOtpRequestId == requestId && phoneState.isSendingOtp) {
+                    phoneState = phoneState.copy(infoMessage = statusMsg)
+                }
+            },
+            onFallbackToRecaptcha = {
+                preferRecaptchaDirectly = true
+            },
+            onAutoVerifiedSuccess = {
+                if (activeOtpRequestId != requestId) return@startPhoneNumberVerification
+                pausedWhileSendingOtp = false
+                phoneState = phoneState.copy(
+                    isSendingOtp = false,
+                    isVerifyingOtp = false,
+                    infoMessage = null
+                )
+                onAuthSuccess()
+            },
+            onCodeSent = { verId, token ->
+                if (activeOtpRequestId != requestId) return@startPhoneNumberVerification
+                pausedWhileSendingOtp = false
+                resendToken = token
+                phoneState = phoneState.copy(
+                    isSendingOtp = false,
+                    verificationId = verId,
+                    sentToFormattedPhone = displayPhone,
+                    otpCode = "",
+                    resendCountdownSeconds = 30,
+                    infoMessage = "6-digit OTP requested for $displayPhone. If SMS doesn't arrive within 30s, check Messages Spam/Blocked or tap Resend OTP."
+                )
+            },
+            onCodeAutoRetrievalTimeout = { verId ->
+                if (activeOtpRequestId != requestId) return@startPhoneNumberVerification
+                if (phoneState.isSendingOtp || phoneState.verificationId.isNullOrBlank()) {
+                    pausedWhileSendingOtp = false
+                    phoneState = phoneState.copy(
+                        isSendingOtp = false,
+                        verificationId = verId.ifBlank { phoneState.verificationId },
+                        sentToFormattedPhone = displayPhone,
+                        resendCountdownSeconds = phoneState.resendCountdownSeconds.coerceAtLeast(0),
+                        infoMessage = "Enter the 6-digit SMS OTP sent to $displayPhone, or tap Resend OTP if not received."
+                    )
+                }
+            },
+            onError = { msg ->
+                if (activeOtpRequestId != requestId) return@startPhoneNumberVerification
+                pausedWhileSendingOtp = false
+                phoneState = phoneState.copy(
+                    isSendingOtp = false,
+                    isVerifyingOtp = false,
+                    infoMessage = null
+                )
+                errorMessage = msg
+            }
         )
     }
 
@@ -338,7 +569,7 @@ fun AuthScreen(
         isLoading = isLoading,
         errorMessage = errorMessage,
         onSignInClick = {
-            if (isLoading) return@AuthScreenContent
+            if (isLoading || phoneState.isBusy) return@AuthScreenContent
             errorMessage = null
             isLoading = true
             onGoogleSignInClicked(
@@ -358,7 +589,71 @@ fun AuthScreen(
                 },
                 pendingAutoSignInJob = autoSignInJob
             )
-        }
+        },
+        phoneOtpState = phoneState,
+        onTogglePhoneOtp = { expand ->
+            if (isLoading || phoneState.isBusy) return@AuthScreenContent
+            errorMessage = null
+            phoneState = if (expand) {
+                phoneState.copy(isExpanded = true)
+            } else {
+                phoneState.copy(
+                    isExpanded = false,
+                    otpCode = "",
+                    verificationId = null,
+                    resendCountdownSeconds = 0,
+                    infoMessage = null
+                )
+            }
+        },
+        onPhoneCountryCodeChange = { code ->
+            errorMessage = null
+            phoneState = phoneState.copy(countryCode = code)
+        },
+        onPhoneNumberChange = { digits ->
+            errorMessage = null
+            phoneState = phoneState.copy(phoneNumber = digits)
+        },
+        onOtpCodeChange = { code ->
+            errorMessage = null
+            phoneState = phoneState.copy(otpCode = code)
+        },
+        onSendOtpClick = { triggerPhoneOtpSend(useResendToken = false) },
+        onResendOtpClick = { triggerPhoneOtpSend(useResendToken = true) },
+        onChangePhoneNumberClick = {
+            if (phoneState.isBusy) return@AuthScreenContent
+            errorMessage = null
+            phoneState = phoneState.copy(
+                verificationId = null,
+                otpCode = "",
+                resendCountdownSeconds = 0,
+                infoMessage = null
+            )
+        },
+        onVerifyOtpClick = {
+            if (isLoading || phoneState.isBusy) return@AuthScreenContent
+            val verId = phoneState.verificationId
+            if (verId.isNullOrBlank()) {
+                errorMessage = "Please request an OTP first."
+                return@AuthScreenContent
+            }
+            errorMessage = null
+            phoneState = phoneState.copy(isVerifyingOtp = true)
+            verifyPhoneOtpCode(
+                verificationId = verId,
+                otpCode = phoneState.otpCode,
+                scope = scope,
+                onSuccess = {
+                    phoneState = phoneState.copy(isVerifyingOtp = false)
+                    onAuthSuccess()
+                },
+                onError = { msg ->
+                    phoneState = phoneState.copy(isVerifyingOtp = false)
+                    errorMessage = msg
+                }
+            )
+        },
+        onCancelSendOtpClick = { cancelActiveOtpSend() }
     )
 }
 
@@ -366,8 +661,19 @@ fun AuthScreen(
 internal fun AuthScreenContent(
     isLoading: Boolean,
     errorMessage: String?,
-    onSignInClick: () -> Unit
+    onSignInClick: () -> Unit,
+    phoneOtpState: PhoneOtpUiState = PhoneOtpUiState(),
+    onTogglePhoneOtp: (Boolean) -> Unit = {},
+    onPhoneCountryCodeChange: (String) -> Unit = {},
+    onPhoneNumberChange: (String) -> Unit = {},
+    onOtpCodeChange: (String) -> Unit = {},
+    onSendOtpClick: () -> Unit = {},
+    onVerifyOtpClick: () -> Unit = {},
+    onResendOtpClick: () -> Unit = {},
+    onChangePhoneNumberClick: () -> Unit = {},
+    onCancelSendOtpClick: () -> Unit = {}
 ) {
+    val anyAuthBusy = isLoading || phoneOtpState.isBusy
     val badgePulse by rememberInfiniteTransition(label = "vault_badge_pulse").animateFloat(
         initialValue = 0.45f,
         targetValue = 1.0f,
@@ -392,6 +698,7 @@ internal fun AuthScreenContent(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             val availableHeight = maxHeight
             Column(
@@ -535,10 +842,11 @@ internal fun AuthScreenContent(
                     ) {
                         // Animated Sync Status Indicator Pill
                         VaultSyncStatusPill(
-                            statusText = if (isLoading) {
-                                stringResource(R.string.auth_sync_authenticating)
-                            } else {
-                                stringResource(R.string.auth_sync_status)
+                            statusText = when {
+                                isLoading -> stringResource(R.string.auth_sync_authenticating)
+                                phoneOtpState.isSendingOtp -> stringResource(R.string.auth_sending_otp)
+                                phoneOtpState.isVerifyingOtp -> stringResource(R.string.auth_verifying_otp)
+                                else -> stringResource(R.string.auth_sync_status)
                             }
                         )
 
@@ -565,7 +873,7 @@ internal fun AuthScreenContent(
                         val buttonShape = RoundedCornerShape(16.dp)
                         Button(
                             onClick = onSignInClick,
-                            enabled = !isLoading,
+                            enabled = !anyAuthBusy,
                             shape = buttonShape,
                             contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -640,6 +948,21 @@ internal fun AuthScreenContent(
                                 }
                             }
                         }
+
+                        // Phone Number & OTP Authentication Section
+                        PhoneOtpAuthSection(
+                            state = phoneOtpState,
+                            isAnyAuthBusy = anyAuthBusy,
+                            onToggleExpand = onTogglePhoneOtp,
+                            onCountryCodeChange = onPhoneCountryCodeChange,
+                            onPhoneNumberChange = onPhoneNumberChange,
+                            onOtpCodeChange = onOtpCodeChange,
+                            onSendOtpClick = onSendOtpClick,
+                            onVerifyOtpClick = onVerifyOtpClick,
+                            onResendOtpClick = onResendOtpClick,
+                            onChangeNumberClick = onChangePhoneNumberClick,
+                            onCancelSendOtpClick = onCancelSendOtpClick
+                        )
 
                         // Legal Compliance & Provenance Footer
                         Row(

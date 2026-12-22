@@ -1,19 +1,19 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="rentledger_upi_auto_sync.xml" />
+        <exclude domain="sharedpref" path="rentledger_discom_sms_sync.xml" />
+        <exclude domain="sharedpref" path="rent_due_reminders.xml" />
+        <exclude domain="sharedpref" path="rent_due_reminder_prefs.xml" />
+        <exclude domain="sharedpref" path="rentledger_rental_agreement_profiles_v1.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.appcheck.debug.store." />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="rentledger_upi_auto_sync.xml" />
+        <exclude domain="sharedpref" path="rentledger_discom_sms_sync.xml" />
+        <exclude domain="sharedpref" path="rent_due_reminders.xml" />
+        <exclude domain="sharedpref" path="rent_due_reminder_prefs.xml" />
+        <exclude domain="sharedpref" path="rentledger_rental_agreement_profiles_v1.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.appcheck.debug.store." />
     </device-transfer>
-    -->
 </data-extraction-rules>

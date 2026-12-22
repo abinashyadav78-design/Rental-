@@ -113,7 +113,7 @@ class RentLedgerAiTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("RentLedger Gemini AI").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Rent Hisab Gemini AI").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ai_quick_prompt_0").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("ai_send_button").performClick()
@@ -230,8 +230,9 @@ class RentLedgerAiTest {
     }
 
     @Test
-    fun `bills whatsapp screen draft notice with gemini triggers callback for preview flat`() {
-        var draftedFlatNumber = ""
+    fun `bills whatsapp screen preview whatsapp and sms actions trigger dispatch callback`() {
+        var dispatchedFlatNumber = ""
+        var dispatchedChannel = ""
         val flat = FlatUnit(
             id = "flat_201",
             flatNumber = "201",
@@ -249,21 +250,23 @@ class RentLedgerAiTest {
                     onCycleQueueFilter = {},
                     onOpenNewCycleModal = {},
                     onSyncAllUscs = {},
-                    onDispatchBill = { _, _ -> },
+                    onDispatchBill = { unit, channel ->
+                        dispatchedFlatNumber = unit.flatNumber
+                        dispatchedChannel = channel
+                    },
                     onOpenTsspdclModal = {},
-                    onViewDispatchReceipt = {},
-                    onDraftNoticeWithAi = { draftedFlatNumber = it.flatNumber }
+                    onViewDispatchReceipt = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
-            .performScrollToNode(hasTestTag("draft_bill_with_gemini_button"))
-        composeTestRule.onNodeWithTag("draft_bill_with_gemini_button")
-            .performScrollTo()
+            .performScrollToNode(hasTestTag("preview_send_whatsapp_button"))
+        composeTestRule.onNodeWithTag("preview_send_whatsapp_button")
             .assertIsDisplayed()
             .performClick()
-        assertEquals("201", draftedFlatNumber)
+        assertEquals("201", dispatchedFlatNumber)
+        assertEquals("WhatsApp", dispatchedChannel)
     }
 }

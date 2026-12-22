@@ -1,11 +1,10 @@
 <resources>
-    <string name="app_name">RentLedger</string>
+    <string name="app_name">Rent Hisab</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
     <string name="auth_signing_in">Signing in…</string>
-    <string name="auth_vault_badge">Bharat Rental Khata • Sovereign Vault</string>
-    <string name="auth_brand_estate_ledger">Estate Ledger</string>
-    <string name="auth_brand_tagline">Executive Tenancy Intelligence</string>
-    <string name="auth_pro_edition">PRO-EDITION</string>
+    <string name="auth_vault_badge">Rent Hisab • Sovereign Vault</string>
+    <string name="auth_brand_estate_ledger">Rent Hisab</string>
+    <string name="auth_brand_tagline">Smart Rent Ledger</string>
     <string name="auth_trust_bill_autofetch">Electricity Meter &amp; Tariff</string>
     <string name="auth_trust_uidai_stamping">UIDAI E-Stamping</string>
     <string name="auth_trust_encrypted">256-Bit Encrypted</string>
@@ -14,12 +13,23 @@
     <string name="auth_footer_made_in_india">Made with pride in India</string>
     <string name="auth_footer_stamp_compliant">100% Indian Stamp Act Compliant</string>
     <string name="auth_cd_skyline_bg">Luxury twilight real estate architectural skyline</string>
-    <string name="auth_cd_brand_emblem">Estate Ledger architectural key monogram emblem</string>
+    <string name="auth_cd_brand_emblem">Rent Hisab logo emblem</string>
     <string name="auth_cd_google_logo">Google logo</string>
+    <string name="auth_or_divider">Or continue with</string>
+    <string name="auth_sign_in_phone_otp">Login with Phone &amp; OTP</string>
+    <string name="auth_phone_otp_title">Phone Number Login</string>
+    <string name="auth_phone_otp_subtitle">Receive a 6-digit SMS verification code</string>
+    <string name="auth_verify_otp_title">Verify OTP Code</string>
+    <string name="auth_send_otp">Send OTP</string>
+    <string name="auth_sending_otp">Sending OTP…</string>
+    <string name="auth_verify_otp_cta">Verify &amp; Sign In</string>
+    <string name="auth_verifying_otp">Verifying OTP…</string>
+    <string name="auth_resend_otp">Resend OTP</string>
+    <string name="auth_change_number">Change Number</string>
     <string name="notification_channel_rent_due_name">Rent Due Reminders</string>
     <string name="notification_channel_rent_due_desc">Local alerts triggered 3 days before a tenant’s monthly rent is due.</string>
     <string name="notification_channel_upi_received_name">UPI Rent Payments Received</string>
     <string name="notification_channel_upi_received_desc">Instant owner alerts when a tenant pays rent via UPI and the dashboard updates automatically.</string>
-    <string name="upi_listener_service_label">RentLedger UPI Payment Auto-Sync</string>
-    <string name="ai_assistant_title">RentLedger Gemini AI</string>
+    <string name="upi_listener_service_label">Rent Hisab UPI Payment Auto-Sync</string>
+    <string name="ai_assistant_title">Rent Hisab Gemini AI</string>
 </resources>

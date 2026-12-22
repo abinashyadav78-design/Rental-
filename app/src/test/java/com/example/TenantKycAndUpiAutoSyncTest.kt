@@ -47,14 +47,14 @@ class TenantKycAndUpiAutoSyncTest {
             flatNumber = "101",
             tenantName = "Ananya Rao"
         )
-        assertEquals("Rental_Agreement_Flat_101_Ananya_Rao.pdf", residential)
+        assertEquals("Rental_Agreement_Residential_Flat_101_Ananya_Rao.pdf", residential)
 
         val commercial = TenantDocumentManager.allocateRentalAgreementFileName(
             unitCategory = UnitCategory.COMMERCIAL,
             flatNumber = "S-01",
             tenantName = "Apollo Pharmacy & Labs"
         )
-        assertEquals("Rental_Agreement_Shop_S_01_Apollo_Pharmacy_Labs.pdf", commercial)
+        assertEquals("Rental_Agreement_Commercial_Shop_S_01_Apollo_Pharmacy_Labs.pdf", commercial)
     }
 
     @Test
@@ -97,7 +97,7 @@ class TenantKycAndUpiAutoSyncTest {
             ownerName = "Rajesh Sharma"
         )
         assertNotNull(file)
-        assertEquals("Rental_Agreement_Flat_302_Meera_Sen.pdf", file!!.name)
+        assertEquals("Rental_Agreement_Residential_Flat_302_Meera_Sen.pdf", file!!.name)
         assertEquals("agreements", file.parentFile?.name)
         assertTrue(file.exists())
         assertEquals(
@@ -214,7 +214,7 @@ class TenantKycAndUpiAutoSyncTest {
     }
 
     @Test
-    fun addFlatTenantSheet_allocatesRentalAgreementNameAndSubmitsAadhaarAndUpiId() {
+    fun addFlatTenantSheet_submitsAadhaarSenderNameAndUpiIdWithoutAgreementSection() {
         var submitted: TenantFormSubmission? = null
 
         composeRule.setContent {
@@ -237,9 +237,7 @@ class TenantKycAndUpiAutoSyncTest {
         composeRule.onNodeWithTag("tenant_upi_id_input").performScrollTo().performTextInput("ananya@okhdfcbank")
         composeRule.onNodeWithTag("tenant_aadhaar_input").performScrollTo().performTextInput("234567890123")
 
-        composeRule.onNodeWithTag("rental_agreement_filename").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Rental_Agreement_Flat_204_Ananya_Rao.pdf").assertIsDisplayed()
-
+        composeRule.onNodeWithTag("rental_agreement_card").assertDoesNotExist()
         composeRule.onNodeWithTag("save_flat_button").performScrollTo().performClick()
 
         assertNotNull(submitted)
@@ -248,11 +246,11 @@ class TenantKycAndUpiAutoSyncTest {
         assertEquals("ANANYA RAO, Vikram Rao", submitted!!.paymentSenderName)
         assertEquals("ananya@okhdfcbank", submitted!!.tenantUpiId)
         assertEquals("2345 6789 0123", submitted!!.aadhaarNumber)
-        assertEquals("Rental_Agreement_Flat_204_Ananya_Rao.pdf", submitted!!.rentalAgreementName)
+        assertEquals("Rental_Agreement_Residential_Flat_204_Ananya_Rao.pdf", submitted!!.rentalAgreementName)
     }
 
     @Test
-    fun tenantStatementSheet_displaysMaskedAadhaarSenderNameUpiIdAndAgreementButtons() {
+    fun tenantStatementSheet_displaysMaskedAadhaarSenderNameAndUpiIdWithoutAgreementPdf() {
         val flat = FlatUnit(
             id = "flat_204",
             propertyId = "prop_1",
@@ -286,9 +284,8 @@ class TenantKycAndUpiAutoSyncTest {
         composeRule.onNodeWithText("XXXX-XXXX-0123").assertIsDisplayed()
         composeRule.onNodeWithText("ANANYA RAO, Vikram Rao").assertIsDisplayed()
         composeRule.onNodeWithText("ananya@okhdfcbank").assertIsDisplayed()
-        composeRule.onNodeWithText("Rental_Agreement_Flat_204_Ananya_Rao.pdf").assertIsDisplayed()
-        composeRule.onNodeWithTag("statement_preview_agreement_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("statement_share_agreement_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("statement_preview_agreement_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("statement_share_agreement_button").assertDoesNotExist()
     }
 
     @Test

@@ -15,13 +15,14 @@ import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PropertyConfig
 import com.example.data.model.UnitCategory
+import com.example.ui.DispatchQueueFilter
 import com.example.ui.RentLedgerDashboardData
-import com.example.ui.TenantFilterTab
 import com.example.ui.components.ElectricityBoardPickerSheet
-import com.example.ui.screens.TenantsScreen
+import com.example.ui.screens.BillsWhatsAppScreen
 import com.example.ui.theme.RentLedgerTheme
 import com.example.util.PlatformActions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -147,7 +148,7 @@ class IndiaElectricityCatalogTest {
     }
 
     @Test
-    fun `bill message text reflects active Indian state electricity board dynamically`() {
+    fun `bill message excludes individual electricity board bill while property resolves BESCOM`() {
         val property = PropertyConfig(
             id = "prop_blr",
             name = "Indiranagar Residency",
@@ -165,12 +166,16 @@ class IndiaElectricityCatalogTest {
             electricityBillAmount = 1450L,
             unitsConsumed = 190L,
             uscNumber = "RR-882210",
-            pendingAmount = 19450L
+            pendingAmount = 18000L
         )
+        val discom = IndiaElectricityCatalog.resolveForProperty(property)
+        assertEquals("BESCOM", discom.shortName)
+        assertEquals("Account ID / RR No", discom.consumerIdLabel)
+
         val message = PlatformActions.buildBillMessageText(property, flat)
-        assertTrue(message.contains("BESCOM"))
-        assertTrue(message.contains("Account ID / RR No"))
-        assertTrue(message.contains("RR-882210"))
+        assertTrue(message.contains("Indiranagar Residency"))
+        assertTrue(message.contains("Monthly Rent: ₹18,000"))
+        assertFalse(message.contains("₹1,450"))
     }
 
     @Test
@@ -201,7 +206,7 @@ class IndiaElectricityCatalogTest {
     }
 
     @Test
-    fun `tenants screen shows active Indian electricity board and triggers board picker`() {
+    fun `bills screen shows active Indian electricity board and triggers board picker`() {
         var pickerOpened = false
         val property = PropertyConfig(
             id = "prop_blr",
@@ -245,33 +250,24 @@ class IndiaElectricityCatalogTest {
 
         composeTestRule.setContent {
             RentLedgerTheme {
-                TenantsScreen(
+                BillsWhatsAppScreen(
                     data = data,
-                    searchQuery = "",
-                    activeFilter = TenantFilterTab.ALL,
-                    onSearchQueryChange = {},
-                    onFilterChange = {},
-                    onSyncPortalNow = {},
-                    onOpenReceiveModal = {},
-                    onOpenVacateModal = {},
+                    queueFilter = DispatchQueueFilter.ALL,
+                    onCycleQueueFilter = {},
+                    onOpenNewCycleModal = {},
+                    onDispatchBill = { _, _ -> },
                     onOpenTsspdclModal = {},
-                    onOpenAddFlatModal = {},
-                    onDeleteFlat = {},
-                    onShareBill = {},
-                    onSendWhatsApp = {},
-                    onOpenPastTenants = {},
-                    onOpenStatement = {},
-                    onSwitchPropertyClick = {},
+                    onViewDispatchReceipt = {},
                     onOpenElectricityBoardPicker = { pickerOpened = true }
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasTestTag("change_electricity_board_button"))
-        composeTestRule.onNodeWithText("BESCOM Manual Tariff Board").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("change_electricity_board_button").performClick()
+        composeTestRule.onNodeWithTag("bills_whatsapp_list")
+            .performScrollToNode(hasTestTag("bills_quick_manual_tariff"))
+        composeTestRule.onNodeWithText("BESCOM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("bills_quick_manual_tariff").performClick()
 
         assertTrue(pickerOpened)
     }

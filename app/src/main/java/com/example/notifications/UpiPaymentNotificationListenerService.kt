@@ -4,6 +4,9 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
 import java.lang.ref.WeakReference
 
 /**
@@ -21,6 +24,8 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
         @Volatile
         private var activeServiceRef: WeakReference<UpiPaymentNotificationListenerService>? = null
 
+        fun isServiceConnected(): Boolean = activeServiceRef?.get() != null
+
         /**
          * Scans all currently active Google Messages / messaging notifications in the notification shade
          * for unread TGSPDCL / DISCOM bills & payment confirmations.
@@ -30,12 +35,23 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
             val service = activeServiceRef?.get() ?: return 0
             return service.scanActiveDiscomNotificationsInternal()
         }
+
+        /**
+         * Scans all currently active GPay, PhonePe, Paytm, Bank app, and Bank SMS notifications
+         * in the notification shade and records any matching tenant rent payments immediately.
+         * Returns the number of newly matched & queued payment events.
+         */
+        fun scanActivePaymentNotificationsNow(): Int {
+            val service = activeServiceRef?.get() ?: return 0
+            return service.scanActivePaymentNotificationsInternal()
+        }
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeServiceRef = WeakReference(this)
         scanActiveDiscomNotificationsInternal()
+        scanActivePaymentNotificationsInternal()
     }
 
     override fun onListenerDisconnected() {
@@ -66,6 +82,23 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
         return syncedCount
     }
 
+    private fun scanActivePaymentNotificationsInternal(): Int {
+        if (!UpiPaymentAutoSyncStore.isAutoSyncEnabled(applicationContext)) return 0
+        val currentNotifications = try {
+            activeNotifications ?: emptyArray()
+        } catch (_: Exception) {
+            emptyArray()
+        }
+        var syncedCount = 0
+        currentNotifications.forEach { sbn ->
+            val pkg = sbn?.packageName.orEmpty()
+            if (pkg.isNotBlank() && pkg != packageName) {
+                syncedCount += processPaymentNotification(sbn)
+            }
+        }
+        return syncedCount
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         val pkg = sbn.packageName.orEmpty()
@@ -77,41 +110,138 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
 
         // 2. Otherwise check UPI / Bank rent payment notifications (respecting UPI auto-sync toggle)
         if (!UpiPaymentAutoSyncStore.isAutoSyncEnabled(applicationContext)) return
+        processPaymentNotification(sbn)
+    }
 
-        val extras = sbn.notification?.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+    private fun isStoreAuthorizedForActiveUser(storedOwnerUid: String): Boolean {
+        val firebaseInitialized = runCatching {
+            FirebaseApp.getApps(applicationContext).isNotEmpty()
+        }.getOrDefault(false)
+        if (!firebaseInitialized) return true
+        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (currentUid.isBlank()) return false
+        return storedOwnerUid.isNotBlank() && storedOwnerUid == currentUid
+    }
+
+    private fun processPaymentNotification(sbn: StatusBarNotification): Int {
+        val notification = sbn.notification ?: return 0
+        val extras = notification.extras ?: return 0
+        val pkg = sbn.packageName.orEmpty()
+        if (pkg.isBlank() || pkg == packageName) return 0
+        if (!isStoreAuthorizedForActiveUser(UpiPaymentAutoSyncStore.getOwnerUserId(applicationContext))) {
+            return 0
+        }
+
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
         val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val text = bigText?.takeIf { it.isNotBlank() } ?: shortText
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val infoText = extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
         val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
+
+        val inboxLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotBlank() } }
+            .orEmpty()
+
         val extraLines = buildList {
             if (!bigText.isNullOrBlank() && !shortText.isNullOrBlank() && !shortText.equals(bigText, ignoreCase = true)) {
                 add(shortText)
             }
             if (!infoText.isNullOrBlank()) add(infoText)
             if (!summaryText.isNullOrBlank()) add(summaryText)
-            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-                ?.mapNotNull { it?.toString()?.takeIf { line -> line.isNotBlank() } }
-                ?.forEach { add(it) }
+            inboxLines.forEach { add(it) }
         }
 
-        val parsed = UpiPaymentMatcher.parseNotification(
+        val tenants = UpiPaymentAutoSyncStore.getTenantSnapshots(applicationContext)
+        if (tenants.isEmpty()) return 0
+        var enqueuedCount = 0
+
+        // A. Extract individual messages from Google Messages / SMS MessagingStyle threads
+        val messagingStyle = try {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        } catch (_: Exception) {
+            null
+        }
+        val messagingPayloads = messagingStyle?.messages?.mapNotNull { msg ->
+            val body = msg.text?.toString()?.trim().orEmpty()
+            if (body.isBlank()) {
+                null
+            } else {
+                val sender = msg.person?.name?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: title
+                val msgTime = msg.timestamp.takeIf { it > 0L } ?: sbn.postTime
+                Triple(sender, body, msgTime)
+            }
+        }.orEmpty()
+
+        if (messagingPayloads.isNotEmpty()) {
+            messagingPayloads.forEach { (sender, body, msgTime) ->
+                val parsed = UpiPaymentMatcher.parseNotification(
+                    packageName = pkg,
+                    title = sender,
+                    text = body,
+                    subText = subText
+                )
+                if (parsed != null && handleParsedPayment(parsed, tenants, msgTime)) {
+                    enqueuedCount++
+                }
+            }
+            if (enqueuedCount > 0) return enqueuedCount
+        }
+
+        // B. Check individual lines for bundled UPI / Bank InboxStyle notifications (e.g. GPay / PhonePe Business)
+        if (inboxLines.size > 1) {
+            inboxLines.forEach { line ->
+                val parsed = UpiPaymentMatcher.parseNotification(
+                    packageName = pkg,
+                    title = title,
+                    text = line,
+                    subText = subText
+                )
+                if (parsed != null && handleParsedPayment(parsed, tenants, sbn.postTime)) {
+                    enqueuedCount++
+                }
+            }
+            if (enqueuedCount > 0) return enqueuedCount
+        }
+
+        // C. Standard single-notification parse across title + bigText/shortText + subText + extraLines
+        val parsedFallback = UpiPaymentMatcher.parseNotification(
             packageName = pkg,
             title = title,
             text = text,
             subText = subText,
             textLines = extraLines
-        ) ?: return
+        ) ?: return 0
 
-        val tenants = UpiPaymentAutoSyncStore.getTenantSnapshots(applicationContext)
-        val matched = UpiPaymentMatcher.matchTenant(parsed, tenants) ?: return
+        if (handleParsedPayment(parsedFallback, tenants, sbn.postTime)) {
+            enqueuedCount++
+        }
+        return enqueuedCount
+    }
 
-        // Bucket by 5-minute window + flat + amount to avoid duplicate posts from updated status notifications
-        val fiveMinBucket = sbn.postTime / 300_000L
-        val dedupKey = "${pkg}_${matched.snapshot.flatId}_${parsed.amountInr}_$fiveMinBucket"
-        val eventId = "upi_${matched.snapshot.flatId}_${sbn.postTime}_${parsed.amountInr}"
+    private fun handleParsedPayment(
+        parsed: ParsedUpiNotification,
+        tenants: List<TenantUpiSnapshot>,
+        eventTimeMillis: Long
+    ): Boolean {
+        val matched = UpiPaymentMatcher.matchTenant(parsed, tenants)
+        if (matched == null) {
+            val senderInfo = parsed.senderNameHint
+                .ifBlank { parsed.senderUpiId }
+                .ifBlank { parsed.titleHint }
+                .ifBlank { parsed.rawSummary.take(60) }
+            UpiPaymentAutoSyncStore.recordLastUnmatchedPaymentDebug(
+                context = applicationContext,
+                summary = "${parsed.sourceAppLabel} ₹${parsed.amountInr} from \"$senderInfo\" did not match any saved tenant name/UPI"
+            )
+            return false
+        }
+
+        // Cross-app 5-minute dedup bucket (app-independent so GPay alert + Bank SMS for same transfer never double-credit)
+        val fiveMinBucket = eventTimeMillis / 300_000L
+        val dedupKey = "upi_${matched.snapshot.flatId}_${parsed.amountInr}_$fiveMinBucket"
+        val eventId = "upi_${matched.snapshot.flatId}_${eventTimeMillis}_${parsed.amountInr}"
 
         val payment = PendingAutoUpiPayment(
             eventId = eventId,
@@ -124,7 +254,7 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
             amountInr = parsed.amountInr,
             sourceAppLabel = parsed.sourceAppLabel,
             matchReason = matched.matchReason,
-            detectedAtMillis = sbn.postTime,
+            detectedAtMillis = eventTimeMillis,
             matchedSenderName = matched.matchedSenderName.ifBlank { parsed.senderNameHint }
         )
 
@@ -139,12 +269,16 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
                 payment = payment
             )
         }
+        return enqueued
     }
 
     private fun processDiscomNotification(sbn: StatusBarNotification): Int {
         val notification = sbn.notification ?: return 0
         val extras = notification.extras ?: return 0
         val pkg = sbn.packageName.orEmpty()
+        if (!isStoreAuthorizedForActiveUser(DiscomSmsAutoSyncStore.getOwnerUserId(applicationContext))) {
+            return 0
+        }
         val sourceLabel = DiscomSmsMatcher.resolveSourceAppLabel(pkg)
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -160,6 +294,7 @@ class UpiPaymentNotificationListenerService : NotificationListenerService() {
         val activePropertyId = DiscomSmsAutoSyncStore.getActivePropertyId(applicationContext)
             .ifBlank { uscSnapshots.firstOrNull()?.propertyId.orEmpty() }
         val activePropertyName = DiscomSmsAutoSyncStore.getActivePropertyName(applicationContext)
+        if (uscSnapshots.isEmpty() && activePropertyId.isBlank()) return 0
 
         // Extract individual messages from Google Messages MessagingStyle (handles bundled threads cleanly)
         val candidatePayloads = mutableListOf<Triple<String, String, Long>>()

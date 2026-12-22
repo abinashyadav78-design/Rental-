@@ -16,7 +16,7 @@ fun currentCycleMonthLabel(): String =
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
-    data class Error(val message: String) : UiState<Nothing>
+    data class Error(val message: String, val diagnostics: String = "") : UiState<Nothing>
 }
 
 enum class FlatStatus(val label: String) {
@@ -38,6 +38,32 @@ enum class UnitCategory(val label: String, val unitPrefix: String) {
     companion object {
         fun fromRaw(raw: String): UnitCategory =
             entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: RESIDENTIAL
+    }
+}
+
+enum class PropertyUnitType(val label: String, val shortLabel: String) {
+    RESIDENTIAL_ONLY("Only Residential", "Residential"),
+    COMMERCIAL_ONLY("Only Commercial", "Commercial"),
+    BOTH("Both", "Residential & Commercial");
+
+    val includesResidential: Boolean
+        get() = this != COMMERCIAL_ONLY
+
+    val includesCommercial: Boolean
+        get() = this != RESIDENTIAL_ONLY
+
+    val defaultUnitCategory: UnitCategory
+        get() = if (this == COMMERCIAL_ONLY) UnitCategory.COMMERCIAL else UnitCategory.RESIDENTIAL
+
+    fun coerceCategory(category: UnitCategory): UnitCategory = when (this) {
+        RESIDENTIAL_ONLY -> UnitCategory.RESIDENTIAL
+        COMMERCIAL_ONLY -> UnitCategory.COMMERCIAL
+        BOTH -> category
+    }
+
+    companion object {
+        fun fromRaw(raw: String): PropertyUnitType =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: BOTH
     }
 }
 
@@ -109,6 +135,72 @@ enum class CommonBillTargetScope(val label: String, val unitWordPlural: String) 
     companion object {
         fun fromRaw(raw: String): CommonBillTargetScope =
             entries.firstOrNull { it.name == raw } ?: ALL
+    }
+}
+
+enum class TenantDocumentCategory(val label: String, val shortPrefix: String) {
+    AADHAAR("Aadhaar Card", "Aadhaar"),
+    TENANT_PHOTO("Tenant Photo", "Photo"),
+    ID_PROOF("PAN / ID Proof", "IDProof"),
+    AGREEMENT("Agreement", "Agreement"),
+    OTHER("Other Document", "Doc");
+
+    companion object {
+        fun fromRaw(raw: String): TenantDocumentCategory =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: OTHER
+    }
+}
+
+data class TenantDocumentItem(
+    val id: String,
+    val category: TenantDocumentCategory,
+    val label: String,
+    val fileName: String,
+    val mimeType: String,
+    val uploadedAtMillis: Long,
+    val isLegacyAadhaar: Boolean = false
+) {
+    val isImage: Boolean
+        get() = mimeType.startsWith("image/", ignoreCase = true) ||
+            fileName.endsWith(".jpg", ignoreCase = true) ||
+            fileName.endsWith(".jpeg", ignoreCase = true) ||
+            fileName.endsWith(".png", ignoreCase = true) ||
+            fileName.endsWith(".webp", ignoreCase = true)
+
+    val isPdf: Boolean
+        get() = mimeType.equals("application/pdf", ignoreCase = true) ||
+            fileName.endsWith(".pdf", ignoreCase = true)
+
+    fun serialize(): String {
+        val safeId = id.replace("|", "_").take(32)
+        val safeLabel = label.replace("|", " ").trim().ifBlank { category.label }.take(60)
+        val safeFile = fileName.replace("|", "_").trim().take(120)
+        val safeMime = mimeType.replace("|", "").trim().ifBlank { "image/jpeg" }.take(40)
+        return listOf(safeId, category.name, safeLabel, safeFile, safeMime, uploadedAtMillis.toString())
+            .joinToString("|")
+    }
+
+    companion object {
+        fun parse(raw: String): TenantDocumentItem? {
+            val parts = raw.split("|")
+            if (parts.size < 4) return null
+            val id = parts[0].trim().ifBlank { return null }
+            val category = TenantDocumentCategory.fromRaw(parts[1])
+            val label = parts[2].trim().ifBlank { category.label }
+            val fileName = parts[3].trim().ifBlank { return null }
+            val mimeType = parts.getOrNull(4)?.trim().orEmpty().ifBlank {
+                if (fileName.endsWith(".pdf", ignoreCase = true)) "application/pdf" else "image/jpeg"
+            }
+            val uploadedAt = parts.getOrNull(5)?.trim()?.toLongOrNull() ?: 0L
+            return TenantDocumentItem(
+                id = id,
+                category = category,
+                label = label,
+                fileName = fileName,
+                mimeType = mimeType,
+                uploadedAtMillis = uploadedAt
+            )
+        }
     }
 }
 
@@ -186,9 +278,13 @@ data class PropertyConfig(
     val commonMeterConsumerNo: String = "",
     val autoDispatchDay: Int = 1,
     val autoDispatchMonth: String = "",
+    val propertyUnitType: String = PropertyUnitType.BOTH.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val propertyUnitTypeEnum: PropertyUnitType
+        get() = PropertyUnitType.fromRaw(propertyUnitType)
+
     val commonBillScopeEnum: CommonBillTargetScope
         get() = CommonBillTargetScope.fromRaw(commonCurrentBillTargetScope)
 
@@ -226,6 +322,8 @@ data class FlatUnit(
     val tenantPhone: String = "",
     val status: String = FlatStatus.PENDING.name,
     val monthlyRent: Long = 0L,
+    val nextMonthRentIncrease: Long = 0L,
+    val rentIncreaseEffectiveMonth: String = "",
     val advanceAmount: Long = 0L,
     val pendingAmount: Long = 0L,
     val depositHeld: Long = 0L,
@@ -251,6 +349,7 @@ data class FlatUnit(
     val unitCategory: String = UnitCategory.RESIDENTIAL.name,
     val aadhaarNumber: String = "",
     val aadhaarDocName: String = "",
+    val tenantDocuments: List<String> = emptyList(),
     val rentalAgreementName: String = "",
     val tenantUpiId: String = "",
     val paymentSenderName: String = "",
@@ -267,6 +366,27 @@ data class FlatUnit(
     val flatStatusEnum: FlatStatus get() = FlatStatus.fromRaw(status)
     val unitCategoryEnum: UnitCategory get() = UnitCategory.fromRaw(unitCategory)
     val dispatchStatusEnum: BillDispatchStatus get() = BillDispatchStatus.fromRaw(billDispatchStatus)
+
+    val resolvedDocuments: List<TenantDocumentItem>
+        get() {
+            val parsed = tenantDocuments.mapNotNull { TenantDocumentItem.parse(it) }.toMutableList()
+            val legacyName = aadhaarDocName.trim()
+            if (legacyName.isNotBlank() && parsed.none { it.fileName == legacyName }) {
+                parsed.add(
+                    0,
+                    TenantDocumentItem(
+                        id = "legacy_aadhaar",
+                        category = TenantDocumentCategory.AADHAAR,
+                        label = "Aadhaar Card",
+                        fileName = legacyName,
+                        mimeType = if (legacyName.endsWith(".pdf", ignoreCase = true)) "application/pdf" else "image/jpeg",
+                        uploadedAtMillis = 0L,
+                        isLegacyAadhaar = true
+                    )
+                )
+            }
+            return parsed.sortedByDescending { it.uploadedAtMillis }
+        }
     val effectiveCommonElectricityForBill: Long
         get() = if (unitCategoryEnum == UnitCategory.RESIDENTIAL) {
             commonElectricityAmount.coerceAtLeast(0L)
@@ -274,6 +394,8 @@ data class FlatUnit(
             0L
         }
     val totalPayableBill: Long get() = monthlyRent + effectiveCommonElectricityForBill + waterBillAmount
+    val scheduledNextMonthRent: Long
+        get() = (monthlyRent + nextMonthRentIncrease.coerceAtLeast(0L)).coerceIn(0L, 10_000_000L)
     val maintenanceChargeTotal: Long get() = waterBillAmount + effectiveCommonElectricityForBill
 
     val effectiveWhatsAppNumberRaw: String

@@ -1,6 +1,6 @@
 {
-  "name": "RentLedger",
-  "description": "Property, tenant ledger, expense tracking, and automated rent billing app for apartment owners.",
+  "name": "Rent Hisab",
+  "description": "Rent Hisab — Smart Rent Ledger. Property, tenant ledger, expense tracking, and automated rent billing app for residential and commercial owners.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

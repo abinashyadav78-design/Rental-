@@ -286,7 +286,7 @@ object FinancialReportPdfExporter {
                 .sumOf { it.depositHeld }
 
             val lines = buildList {
-                add("RENTLEDGER - OWNER FINANCIAL SUMMARY")
+                add("RENT HISAB - OWNER FINANCIAL SUMMARY")
                 add("Property: ${data.activeProperty.name} (${data.activeProperty.address})")
                 add("Owner: $ownerLine | Scope: ${period.label} | Active Cycle: ${data.activeProperty.cycleMonth}")
                 add("Generated: $generatedDateStr")
@@ -623,7 +623,7 @@ object FinancialReportPdfExporter {
             val footerLineY = PAGE_HEIGHT - 40f
             canvas.drawLine(MARGIN_H, footerLineY, PAGE_WIDTH - MARGIN_H, footerLineY, strokePaint)
             canvas.drawText(
-                "RentLedger Owner Records • Financial Summary Statement",
+                "Rent Hisab • Smart Rent Ledger • Financial Summary",
                 MARGIN_H,
                 PAGE_HEIGHT - 24f,
                 mutedPaint
@@ -644,7 +644,7 @@ object FinancialReportPdfExporter {
             fillPaint.color = COLOR_PRIMARY_DARK
             canvas.drawRoundRect(rect, 10f, 10f, fillPaint)
 
-            canvas.drawText("RENTLEDGER • OWNER FINANCIAL SUMMARY", MARGIN_H + 14f, y + 22f, bannerTitlePaint)
+            canvas.drawText("RENT HISAB • OWNER FINANCIAL SUMMARY", MARGIN_H + 14f, y + 22f, bannerTitlePaint)
             canvas.drawText(
                 "${propertyName.take(38)}  •  ${propertyAddress.take(44)}",
                 MARGIN_H + 14f,

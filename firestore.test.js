@@ -228,9 +228,18 @@ test("Owner can create, list, partially update, and delete valid documents", asy
       .set(validCashFlowPayload(ALICE_UID, past))
   );
 
-  // List queries succeed
+  // List queries succeed across all core ledger subcollections (unfiltered + filtered)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("properties").get()
+  );
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("flats").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cashflows").get()
   );
   await assertSucceeds(
     aliceDb
@@ -1013,5 +1022,246 @@ test("FlatUnit DISCOM electricity bill & payment-done SMS status fields", async 
     })
   );
 });
+
+test("FlatUnit scheduled next-month rent increase fields validation and access control", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  const flatRef = aliceDb.collection("users").doc(ALICE_UID).collection("flats").doc("flat_rent_inc_1");
+  await assertSucceeds(
+    flatRef.set({
+      ...validFlatPayload(ALICE_UID, past),
+      nextMonthRentIncrease: 1000,
+      rentIncreaseEffectiveMonth: "Jan 2027",
+    })
+  );
+
+  // Owner updates scheduled rent increase and later applies it to monthlyRent
+  await assertSucceeds(
+    flatRef.update({
+      nextMonthRentIncrease: 1500,
+      rentIncreaseEffectiveMonth: "Feb 2027",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    flatRef.update({
+      monthlyRent: 11000,
+      nextMonthRentIncrease: 0,
+      rentIncreaseEffectiveMonth: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject negative rent increase
+  await assertFails(
+    flatRef.update({
+      nextMonthRentIncrease: -500,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject oversized rent increase (> 10,000,000)
+  await assertFails(
+    flatRef.update({
+      nextMonthRentIncrease: 20000000,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Reject oversized effective month string (> 30 chars)
+  await assertFails(
+    flatRef.update({
+      rentIncreaseEffectiveMonth: "X".repeat(35),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject cross-user update
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("flats").doc("flat_rent_inc_1").update({
+      nextMonthRentIncrease: 500,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("PaymentGatewayConfig, server-only subscriptions, subscriptionPayments, and razorpaySubscriptionIndex rules", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  const validGatewayConfig = {
+    userId: ALICE_UID,
+    provider: "RAZORPAY",
+    mode: "TEST",
+    currency: "INR",
+    autoPayDefaultEnabled: true,
+    preferredAutoPayMethod: "UPI_AUTOPAY",
+    functionsBaseUrl: "https://asia-south1-gen-lang-client-0948872089.cloudfunctions.net",
+    monthlyPlanId: "plan_monthly_01",
+    quarterlyPlanId: "plan_quarterly_03",
+    halfYearlyPlanId: "plan_halfyearly_06",
+    yearlyPlanId: "plan_yearly_12",
+    monthlyPriceInr: 199,
+    quarterlyPriceInr: 549,
+    halfYearlyPriceInr: 999,
+    yearlyPriceInr: 1799,
+    createdAt: past,
+    updatedAt: past,
+  };
+
+  const cfgRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("paymentGatewayConfig")
+    .doc("settings");
+
+  // Unauthenticated access denied
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("paymentGatewayConfig")
+      .doc("settings")
+      .set(validGatewayConfig)
+  );
+
+  // Owner create & update succeed
+  await assertSucceeds(cfgRef.set(validGatewayConfig));
+  await assertSucceeds(
+    cfgRef.update({
+      mode: "LIVE",
+      preferredAutoPayMethod: "CARD_EMANDATE",
+      yearlyPriceInr: 1699,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject plaintext HTTP functionsBaseUrl
+  await assertFails(
+    cfgRef.update({
+      functionsBaseUrl: "http://insecure.example.com",
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  // Reject invalid AutoPay rail enum & zero price
+  await assertFails(
+    cfgRef.update({
+      preferredAutoPayMethod: "CRYPTO_AUTO",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertFails(
+    cfgRef.update({
+      monthlyPriceInr: 0,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
+  // Cross-user read/write denied on paymentGatewayConfig
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("paymentGatewayConfig")
+      .doc("settings")
+      .get()
+  );
+
+  // Client CANNOT forge active subscription or payment receipt (server-only via Admin SDK)
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("subscriptions")
+      .doc("active")
+      .set({
+        userId: ALICE_UID,
+        provider: "RAZORPAY",
+        planTier: "YEARLY",
+        status: "ACTIVE",
+        autoPayEnabled: true,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("subscriptionPayments")
+      .doc("pay_forged_1")
+      .set({
+        userId: ALICE_UID,
+        gatewayPaymentId: "pay_forged_1",
+        amountInr: 1799,
+        status: "CAPTURED",
+        createdAt: past,
+      })
+  );
+
+  // Owner CAN read own subscriptions & receipts; cross-user read denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subscriptions").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subscriptionPayments").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("subscriptions").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("subscriptionPayments").get()
+  );
+
+  // Server-only razorpaySubscriptionIndex denied to all clients
+  await assertFails(
+    aliceDb.collection("razorpaySubscriptionIndex").doc("sub_123").get()
+  );
+});
+
+test("Property propertyUnitType supports RESIDENTIAL_ONLY, COMMERCIAL_ONLY, BOTH and rejects invalid values", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+  const propRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("properties")
+    .doc("prop_unit_type_1");
+
+  await assertSucceeds(
+    propRef.set({
+      ...validPropertyPayload(ALICE_UID, past),
+      propertyUnitType: "RESIDENTIAL_ONLY",
+    })
+  );
+
+  await assertSucceeds(
+    propRef.update({
+      propertyUnitType: "COMMERCIAL_ONLY",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    propRef.update({
+      propertyUnitType: "BOTH",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertFails(
+    propRef.update({
+      propertyUnitType: "MIXED_INVALID",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 
 

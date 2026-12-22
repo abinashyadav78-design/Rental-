@@ -16,8 +16,11 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import com.example.data.IndiaElectricityCatalog
+import com.example.data.PaymentGatewayClient
+import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PropertyConfig
+import com.example.notifications.RentDueCalculator
 import com.example.ui.RentLedgerDashboardData
 import com.example.ui.components.formatInr
 import java.io.File
@@ -108,10 +111,25 @@ object PlatformActions {
         }
     }
 
+    fun resolveBillDueDateText(
+        flat: FlatUnit,
+        cycleMonth: String
+    ): String {
+        val dueDay = RentDueCalculator.parseRentDueDay(flat.nextDueLabel, defaultDay = 5)
+        val dayOrdinal = RentDueCalculator.formatDayOrdinal(dueDay)
+        val trimmedCycle = cycleMonth.trim()
+        return if (trimmedCycle.isNotBlank()) {
+            "$dayOrdinal $trimmedCycle"
+        } else {
+            "$dayOrdinal of month"
+        }
+    }
+
     fun buildBillMessageText(
         property: PropertyConfig,
         flat: FlatUnit
     ): String = buildString {
+        val dueDateText = resolveBillDueDateText(flat, property.cycleMonth)
         appendLine("Dear ${flat.tenantName.ifBlank { "Resident" }},")
         appendLine("Your rent bill for ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} (${property.name}) for ${property.cycleMonth} is ready.")
         appendLine()
@@ -126,12 +144,110 @@ object PlatformActions {
             appendLine("• Current Balance Due: ${formatInr(flat.pendingAmount)}")
         }
         appendLine("• Total Cycle Bill: ${formatInr(flat.totalPayableBill)}")
+        appendLine("• Due Date: $dueDateText")
         val upiId = property.upiId.trim()
-        if (upiId.isNotBlank()) {
-            val payAmt = if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill
-            val encodedNote = URLEncoder.encode("Rent Flat ${flat.flatNumber} ${property.cycleMonth}", "UTF-8")
+        val isSettled = flat.flatStatusEnum == FlatStatus.PAID && flat.pendingAmount <= 0L
+        if (isSettled) {
             appendLine()
-            appendLine("Pay via UPI: upi://pay?pa=$upiId&pn=${URLEncoder.encode(property.name, "UTF-8")}&am=$payAmt&cu=INR&tn=$encodedNote")
+            appendLine("Status: Paid / Settled. Thank you for your payment!")
+        } else if (upiId.isNotBlank()) {
+            val payAmt = if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill
+            val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+            appendLine()
+            if (PaymentGatewayClient.isTrustedRazorpayCheckoutUrl(upiId)) {
+                appendLine("Pay Online (${formatInr(payAmt)}): $upiId")
+            } else {
+                appendLine("Pay via GPay / PhonePe / Paytm / BHIM:")
+                appendLine("• UPI ID: $upiId")
+                appendLine("• Amount: ${formatInr(payAmt)}")
+                appendLine("• Note: Rent $unitLabel ${property.cycleMonth}")
+                appendLine("(Open your UPI app → Pay UPI ID → enter the UPI ID & amount above)")
+            }
+        }
+    }
+
+    /**
+     * Compact pure-ASCII (GSM-7) rent bill SMS formatter.
+     * Avoids Unicode characters (₹, •) and long encoded UPI URLs that force 6-7 UCS-2 SMS parts
+     * and get silently rejected or dropped by Indian telecom carriers when sent via SmsManager.
+     */
+    fun buildSmsBillMessageText(
+        property: PropertyConfig,
+        flat: FlatUnit
+    ): String {
+        val dueDateText = resolveBillDueDateText(flat, property.cycleMonth)
+        val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+        val residentName = flat.tenantName.trim().ifBlank { "Resident" }
+        val totalDue = if (flat.pendingAmount > 0L) flat.pendingAmount else flat.totalPayableBill
+        val charges = buildList {
+            add("Rent Rs.${flat.monthlyRent}")
+            if (flat.effectiveCommonElectricityForBill > 0L) {
+                add("Elec Rs.${flat.effectiveCommonElectricityForBill}")
+            }
+            if (flat.waterBillAmount > 0L) {
+                add("Water Rs.${flat.waterBillAmount}")
+            }
+        }.joinToString(", ")
+
+        return buildString {
+            append("Rent Bill (${property.cycleMonth}) - $unitLabel, ${property.name}. ")
+            append("Hi $residentName, $charges. ")
+            append("Total Due: Rs.$totalDue. Due: $dueDateText.")
+            val upiId = property.upiId.trim()
+            if (upiId.isNotBlank()) {
+                append(" UPI: $upiId")
+            }
+        }
+    }
+
+    /**
+     * Compact pure-ASCII (GSM-7) overdue rent reminder SMS formatter for automatic tenant SMS.
+     */
+    fun buildSmsRentReminderText(
+        property: PropertyConfig,
+        flat: FlatUnit
+    ): String {
+        val dueDateText = resolveBillDueDateText(flat, property.cycleMonth)
+        val amountDue = if (flat.effectivePendingAmount > 0L) {
+            flat.effectivePendingAmount
+        } else {
+            flat.totalPayableBill
+        }
+        val residentName = flat.tenantName.trim().ifBlank { "Resident" }
+        val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+        val upiSuffix = property.upiId.trim().takeIf { it.isNotBlank() }?.let { " UPI: $it." }.orEmpty()
+        return "Rent Reminder - $unitLabel (${property.name}): Hi $residentName, Rs.$amountDue is due for ${property.cycleMonth} (Due: $dueDateText).$upiSuffix Please pay soon."
+    }
+
+    /**
+     * Compact pure-ASCII (GSM-7) welcome SMS automatically generated when a new tenant is added.
+     */
+    fun buildSmsWelcomeTenantText(
+        property: PropertyConfig,
+        unitPrefix: String,
+        flatNumber: String,
+        tenantName: String,
+        monthlyRent: Long,
+        depositHeld: Long,
+        rentDueDay: Int
+    ): String {
+        val safeProp = property.name.trim().ifBlank { "our property" }
+        val safeTenant = tenantName.trim().ifBlank { "Resident" }
+        val unitLabel = "${unitPrefix.ifBlank { "Flat" }} ${flatNumber.trim()}".trim()
+        val dueOrdinal = RentDueCalculator.formatDayOrdinal(rentDueDay.coerceIn(1, 31))
+        return buildString {
+            append("Welcome to $safeProp! Hi $safeTenant, you have rented $unitLabel.")
+            if (monthlyRent > 0L) {
+                append(" Monthly Rent: Rs.$monthlyRent (Due: $dueOrdinal of month).")
+            }
+            if (depositHeld > 0L) {
+                append(" Deposit: Rs.$depositHeld.")
+            }
+            val upiId = property.upiId.trim()
+            if (upiId.isNotBlank()) {
+                append(" UPI: $upiId.")
+            }
+            append(" Thank you!")
         }
     }
 
@@ -182,12 +298,251 @@ object PlatformActions {
         }
     }
 
+    fun sendBillPdfToWhatsApp(
+        context: Context,
+        property: PropertyConfig,
+        flat: FlatUnit,
+        existingPdfFile: File? = null
+    ): Boolean {
+        val pdfFile = existingPdfFile?.takeIf { it.exists() && it.length() > 256L }
+            ?: RentBillPdfGenerator.getOrGenerateBillPdf(
+                context = context,
+                property = property,
+                flat = flat,
+                billingMonth = property.cycleMonth,
+                forceRegenerate = true
+            )
+            ?: return false
+
+        val uri = try {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+        } catch (_: Exception) {
+            return false
+        }
+
+        val caption = buildBillMessageText(property, flat)
+        val subject = "Rent Bill - ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} (${property.cycleMonth})"
+        val waNumber = normalizeWhatsAppPhone(flat.effectiveWhatsAppNumberRaw)
+
+        fun buildBaseIntent(targetPackage: String?): Intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, caption)
+            if (waNumber.isNotBlank()) {
+                putExtra("jid", "$waNumber@s.whatsapp.net")
+            }
+            clipData = ClipData.newRawUri("Rent Bill PDF", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (!targetPackage.isNullOrBlank()) {
+                setPackage(targetPackage)
+            }
+        }
+
+        val pm = context.packageManager
+        val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in whatsappPackages) {
+            val directIntent = buildBaseIntent(pkg)
+            if (directIntent.resolveActivity(pm) != null) {
+                return try {
+                    context.startActivity(directIntent)
+                    true
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+
+        return try {
+            val chooser = Intent.createChooser(buildBaseIntent(null), "Send Bill PDF via WhatsApp")
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Generates a scannable UPI QR payment card PNG for [property] (optionally tailored with [flat]'s
+     * unit & due amount) and shares it directly to WhatsApp (or system share sheet as fallback).
+     */
+    fun shareUpiQrCardToWhatsApp(
+        context: Context,
+        property: PropertyConfig,
+        flat: FlatUnit? = null
+    ): Boolean {
+        val qrFile = UpiQrCodeGenerator.saveShareableQrCardPng(
+            context = context,
+            property = property,
+            flat = flat
+        ) ?: return false
+
+        val uri = try {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                qrFile
+            )
+        } catch (_: Exception) {
+            return false
+        }
+
+        val caption = if (flat != null) {
+            buildBillMessageText(property, flat)
+        } else {
+            buildString {
+                appendLine("${property.name.ifBlank { "Rent Hisab" }} — Scan & Pay via UPI")
+                if (property.upiId.isNotBlank()) {
+                    appendLine("UPI ID: ${property.upiId.trim()}")
+                }
+                append("Scan the QR code with GPay, PhonePe, Paytm, or BHIM to pay rent.")
+            }
+        }
+        val subject = if (flat != null) {
+            "UPI QR Payment Card - ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber} (${property.cycleMonth})"
+        } else {
+            "UPI QR Payment Card - ${property.name}"
+        }
+        val waNumber = flat?.let { normalizeWhatsAppPhone(it.effectiveWhatsAppNumberRaw) }.orEmpty()
+
+        fun buildQrIntent(targetPackage: String?): Intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, caption)
+            if (waNumber.isNotBlank()) {
+                putExtra("jid", "$waNumber@s.whatsapp.net")
+            }
+            clipData = ClipData.newRawUri("UPI QR Code", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (!targetPackage.isNullOrBlank()) {
+                setPackage(targetPackage)
+            }
+        }
+
+        val pm = context.packageManager
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val directIntent = buildQrIntent(pkg)
+            if (directIntent.resolveActivity(pm) != null) {
+                return try {
+                    context.startActivity(directIntent)
+                    true
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+
+        return try {
+            val chooser = Intent.createChooser(buildQrIntent(null), "Share UPI QR Code")
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun launchSmsDispatch(
         context: Context,
         property: PropertyConfig,
         flat: FlatUnit
     ): Boolean {
         val message = buildBillMessageText(property, flat)
+        val phone = flat.tenantPhone.filter { it.isDigit() || it == '+' }
+        return launchSmsText(context, phone, message)
+    }
+
+    fun launchSmsText(
+        context: Context,
+        rawPhone: String,
+        message: String
+    ): Boolean {
+        val phone = rawPhone.filter { it.isDigit() || it == '+' }
+        return try {
+            val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
+                data = "smsto:$phone".toUri()
+                putExtra("sms_body", message)
+            }
+            context.startActivity(smsIntent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                context.startActivity(Intent.createChooser(fallback, "Send SMS Message"))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun buildRentReminderMessageText(
+        property: PropertyConfig,
+        flat: FlatUnit
+    ): String = buildString {
+        val dueDateText = resolveBillDueDateText(flat, property.cycleMonth)
+        val amountDue = if (flat.effectivePendingAmount > 0L) {
+            flat.effectivePendingAmount
+        } else {
+            flat.totalPayableBill
+        }
+        val residentName = flat.tenantName.ifBlank { "Resident" }
+        val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+
+        appendLine("Hi $residentName ($unitLabel),")
+        appendLine("Rent reminder: Total Due is ${formatInr(amountDue)} for ${property.cycleMonth} (Due: $dueDateText).")
+        append("Kindly pay on time. Ignore if already paid. - ${property.name}")
+    }
+
+    fun launchWhatsAppRentReminder(
+        context: Context,
+        property: PropertyConfig,
+        flat: FlatUnit
+    ): Boolean {
+        val message = buildRentReminderMessageText(property, flat)
+        val waNumber = normalizeWhatsAppPhone(flat.tenantPhone)
+        return try {
+            if (waNumber.isNotBlank()) {
+                val url = "https://wa.me/$waNumber?text=${URLEncoder.encode(message, "UTF-8")}"
+                val waIntent = Intent(Intent.ACTION_VIEW, url.toUri())
+                context.startActivity(waIntent)
+            } else {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Rent Reminder - ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}")
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Send Rent Reminder via WhatsApp"))
+            }
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Rent Reminder - ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}")
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                context.startActivity(Intent.createChooser(fallback, "Send Rent Reminder"))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun launchSmsRentReminder(
+        context: Context,
+        property: PropertyConfig,
+        flat: FlatUnit
+    ): Boolean {
+        val message = buildRentReminderMessageText(property, flat)
         val phone = flat.tenantPhone.filter { it.isDigit() || it == '+' }
         return try {
             val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
@@ -202,7 +557,7 @@ object PlatformActions {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, message)
                 }
-                context.startActivity(Intent.createChooser(fallback, "Send Bill Message"))
+                context.startActivity(Intent.createChooser(fallback, "Send Rent Reminder Message"))
                 true
             } catch (_: Exception) {
                 false
@@ -222,7 +577,7 @@ object PlatformActions {
         }
         val discom = IndiaElectricityCatalog.resolveForProperty(property)
         val summary = buildString {
-            appendLine("RentLedger Batch Bill Summary — ${property.name} (${property.cycleMonth})")
+            appendLine("Rent Hisab Batch Bill Summary — ${property.name} (${property.cycleMonth})")
             appendLine("Electricity Board: ${discom.shortName} (${discom.stateName})")
             appendLine("=====================================")
             pendingFlats.forEach { flat ->
@@ -281,7 +636,7 @@ object PlatformActions {
             }
 
             var y = 48f
-            canvas.drawText("RentLedger — Monthly CA Statement", 36f, y, titlePaint)
+            canvas.drawText("Rent Hisab — Monthly CA Statement", 36f, y, titlePaint)
             y += 18f
             canvas.drawText("${data.activeProperty.name} (${data.activeProperty.address}) • Cycle: ${data.activeProperty.cycleMonth}", 36f, y, subPaint)
             y += 14f

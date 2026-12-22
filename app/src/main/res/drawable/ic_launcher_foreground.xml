@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_rentledger_foreground_1794930813193"
-        android:gravity="center" />
+        android:gravity="center"
+        android:drawable="@drawable/ic_estate_ledger_foreground_img" />
 </layer-list>

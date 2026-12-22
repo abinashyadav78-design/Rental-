@@ -16,7 +16,8 @@ data class TenantUpiSnapshot(
     val monthlyRent: Long,
     val pendingAmount: Long,
     val cycleMonth: String,
-    val paymentSenderName: String = ""
+    val paymentSenderName: String = "",
+    val tenantPhone: String = ""
 )
 
 data class ParsedUpiNotification(
@@ -57,10 +58,13 @@ object UpiPaymentMatcher {
         // Consumer & Merchant UPI apps
         "com.google.android.apps.nbu.paisa.user" to "Google Pay",
         "com.google.android.apps.nbu.paisa.merchant" to "GPay Business",
+        "com.google.android.apps.walletnfcrel" to "Google Pay",
         "com.phonepe.app" to "PhonePe",
         "com.phonepe.app.business" to "PhonePe Business",
+        "com.phonepe.simulator" to "PhonePe",
         "net.one97.paytm" to "Paytm",
         "com.paytm.business" to "Paytm Business",
+        "com.paytmmall" to "Paytm",
         "in.org.npci.upiapp" to "BHIM UPI",
         "in.amazon.mShop.android.shopping" to "Amazon Pay",
         "com.dreamplug.androidapp" to "CRED UPI",
@@ -73,14 +77,21 @@ object UpiPaymentMatcher {
         // Major Indian Bank apps
         "com.sbi.lotusintouch" to "SBI YONO",
         "com.sbi.SBIFreedomPlus" to "SBI YONO Lite",
+        "com.sbi.upi" to "BHIM SBI Pay",
         "com.snapwork.hdfc" to "HDFC Bank",
         "com.hdfcbank.payzapp" to "HDFC PayZapp",
         "com.csam.icici.bank.imobile" to "ICICI iMobile",
+        "com.icicibank.pockets" to "ICICI Pockets",
         "com.axis.mobile" to "Axis Mobile",
+        "com.axis.bank" to "Axis Bank",
         "com.msf.kbank.mobile" to "Kotak Bank",
+        "com.kotak811mobilebankingapp.instantsavingsupipayments" to "Kotak 811",
         "com.fss.pnbpsp" to "PNB One",
         "com.canarabank.mobility" to "Canara ai1",
+        "com.canarabank.canaramobile" to "Canara Bank",
         "com.baroda.mpassbook" to "BOB World",
+        "com.bankofbaroda.mconnect" to "BOB World",
+        "com.indianbank.indpay" to "Indian Bank",
         "com.indusind.indusmobile" to "IndusMobile",
         "com.fedmobile" to "FedMobile",
         "com.unionbank.ecommerce.mobile.android" to "Union Bank",
@@ -93,28 +104,41 @@ object UpiPaymentMatcher {
         "com.android.mms" to "Bank SMS",
         "com.oneplus.mms" to "Bank SMS",
         "com.miui.mms" to "Bank SMS",
+        "com.xiaomi.mms" to "Bank SMS",
+        "com.coloros.mms" to "Bank SMS",
+        "com.oplus.mms" to "Bank SMS",
+        "com.vivo.message" to "Bank SMS",
+        "com.asus.message" to "Bank SMS",
+        "com.motorola.messaging" to "Bank SMS",
         "com.truecaller" to "Truecaller SMS",
         "com.microsoft.android.smsorganizer" to "SMS Organizer"
     )
 
     private val CREDIT_KEYWORDS = listOf(
-        "received", "paid you", "sent you", "credited", "deposited",
+        "received", "recd", "rec'd", "paid you", "sent you", "credited", "deposited",
         "payment from", "money received", "upi credit", "transferred to you",
-        "credit alert", "received payment", "has paid"
+        "credit alert", "received payment", "has paid", "has sent", "money added",
+        "transfer from", "to your bank", "to your account", "to your a/c",
+        "in your account", "in your a/c", "into your account", "into your a/c",
+        "/cr/", " cr ", "cr.", "upi/p2a/", "upi/p2p/", "upi/p2m/"
     )
 
     private val STRICT_DEBIT_KEYWORDS = listOf(
-        "paid to", "sent to", "debited", "spent", "withdrawn", "purchase",
+        "debited", "spent", "withdrawn", "purchase",
         "request from", "requested", "collect request", "declined", "failed",
-        "expired", "you paid", "you sent", "autopay mandate", "debit alert"
+        "expired", "you paid", "you sent", "you have paid", "you have sent",
+        "you transferred", "autopay mandate", "debit alert",
+        "sent from your", "paid from your", "debited from", "debited by"
     )
 
     private val AMBIGUOUS_DEBIT_KEYWORDS = listOf(
-        "payment to", "transfer to"
+        "paid to", "sent to", "payment to", "transfer to"
     )
 
     private val INCOMING_TO_OWNER_PHRASES = listOf(
-        "to your", "paid you", "sent you", "credited", "received from", "money received"
+        "to your", "in your", "into your", "your a/c", "your account", "your bank",
+        "paid you", "sent you", "credited", "received from", "money received",
+        "payment received", "deposited", "upi credit", "credit alert"
     )
 
     private val PAYMENT_CONTEXT_KEYWORDS = listOf(
@@ -129,34 +153,54 @@ object UpiPaymentMatcher {
         "whatsapp", "whatsapp pay", "money received", "payment received",
         "upi alert", "credit alert", "transaction alert", "bank alert",
         "hdfc bank", "hdfc bank upi alert", "icici bank", "sbi", "sbi yono",
-        "axis bank", "kotak bank", "messages", "sms", "new message",
-        "payment successful", "upi credit alert"
+        "axis bank", "kotak bank", "messages", "sms", "new message", "bank sms",
+        "payment successful", "upi credit alert", "money credited", "amount credited"
+    )
+
+    private val HONORIFIC_TOKENS = setOf(
+        "mr", "mrs", "ms", "miss", "sri", "smt", "shri", "dr", "kumari"
+    )
+
+    private val PAYMENT_NOISE_WORDS = setOf(
+        "ref", "rec", "recd", "received", "credited", "credit", "bank", "paid",
+        "payment", "sent", "account", "acct", "transfer", "transferred", "upi",
+        "imps", "neft", "rtgs", "from", "your", "inr", "rs", "rupees", "avl",
+        "bal", "balance", "alert", "dear", "customer", "info", "vpa", "utr"
+    )
+
+    private val BALANCE_PREFIX_REGEX = Regex(
+        """(?:avl|avbl|avail(?:able)?|clr|clear|closing|current|total|a/c|acct)?\s*(?:bal(?:ance)?|limit)\s*(?:is|of|:|-)?\s*$""",
+        RegexOption.IGNORE_CASE
     )
 
     private val AMOUNT_REGEX = Regex(
-        """(?:₹|rs\.?|inr|rupees?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
+        """(?:₹|rs\.?/?-?:?|inr\.?:?|rupees?)\s*[-:]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
         RegexOption.IGNORE_CASE
     )
 
     private val UPI_ID_REGEX = Regex("""\b([a-zA-Z0-9._\-]{2,64}@[a-zA-Z0-9.\-]{2,32})\b""")
 
     private val FROM_NAME_REGEX = Regex(
-        """(?:from|by)\s+(?:vpa\s+\S+\s+)?([A-Za-z][A-Za-z0-9 .&']{1,48}?)(?:\s+(?:on|via|to|for|using|upi|ref|utr|at|in|has|paid|info|towards|a/c|acct|\(|-|$)|[,;\n]|$)""",
+        """(?:from|by)\s+(?:vpa\s+\S+\s+)?([A-Za-z][A-Za-z0-9 .&']{1,48}?)(?:\s+(?:on|via|to|for|using|upi|ref|utr|at|in|has|paid|info|towards|a/c|acct|is|credited|received|avl|bal|rs|inr|\(|-|$)|[,;\n]|$)""",
         RegexOption.IGNORE_CASE
     )
 
     private val PAID_YOU_NAME_REGEX = Regex(
-        """^([A-Za-z][A-Za-z0-9 .&']{1,48}?)\s+(?:has\s+)?(?:paid you|sent you|transferred)""",
+        """^([A-Za-z][A-Za-z0-9 .&']{1,48}?)\s+(?:has\s+)?(?:paid you|sent you|paid\s+(?:₹|rs|inr)|sent\s+(?:₹|rs|inr)|transferred)""",
         RegexOption.IGNORE_CASE
     )
 
     private val BANK_SLASH_NAME_REGEX = Regex(
-        """(?:upi|imps|neft)/(?:cr/|dr/)?[a-z0-9]{4,20}/([A-Za-z][A-Za-z .&']{2,44})""",
+        """(?:upi|imps|neft|rtgs)/(?:(?:cr|dr|p2a|p2p|p2m|in|mb)/)?[a-z0-9]{4,24}/([A-Za-z][A-Za-z .&']{2,48})""",
         RegexOption.IGNORE_CASE
     )
 
+    private val PAREN_NAME_REGEX = Regex(
+        """\(\s*([A-Za-z][A-Za-z .&']{2,48}?)\s*\)"""
+    )
+
     fun FlatUnit.toUpiSnapshot(propertyName: String, cycleMonth: String): TenantUpiSnapshot? {
-        if (flatStatusEnum == FlatStatus.VACANT || tenantName.isBlank()) return null
+        if (flatStatusEnum == FlatStatus.VACANT || tenantName.isBlank() || isRentSettled) return null
         return TenantUpiSnapshot(
             flatId = id,
             propertyId = propertyId,
@@ -168,7 +212,8 @@ object UpiPaymentMatcher {
             monthlyRent = monthlyRent,
             pendingAmount = effectivePendingAmount,
             cycleMonth = cycleMonth,
-            paymentSenderName = paymentSenderName.trim()
+            paymentSenderName = paymentSenderName.trim(),
+            tenantPhone = effectiveWhatsAppNumberRaw.ifBlank { tenantPhone }.trim()
         )
     }
 
@@ -192,6 +237,19 @@ object UpiPaymentMatcher {
         val hasPaymentChannel = PAYMENT_CONTEXT_KEYWORDS.any { combinedLower.contains(it) }
         val hasCredit = CREDIT_KEYWORDS.any { combinedLower.contains(it) }
         return hasPaymentChannel && hasCredit
+    }
+
+    fun parseRawSmsText(
+        rawMessage: String,
+        senderHint: String = ""
+    ): ParsedUpiNotification? {
+        val trimmed = rawMessage.trim()
+        if (trimmed.isBlank()) return null
+        return parseNotification(
+            packageName = "com.google.android.apps.messaging",
+            title = senderHint.trim().ifBlank { "Bank SMS" },
+            text = trimmed
+        )
     }
 
     fun parseNotification(
@@ -224,18 +282,13 @@ object UpiPaymentMatcher {
 
         // Filter out outgoing debits, failed alerts, or collect requests
         if (STRICT_DEBIT_KEYWORDS.any { lower.contains(it) }) return null
-        if (AMBIGUOUS_DEBIT_KEYWORDS.any { lower.contains(it) } &&
-            INCOMING_TO_OWNER_PHRASES.none { lower.contains(it) }
-        ) {
+        val hasIncomingToOwner = INCOMING_TO_OWNER_PHRASES.any { lower.contains(it) }
+        if (AMBIGUOUS_DEBIT_KEYWORDS.any { lower.contains(it) } && !hasIncomingToOwner) {
             return null
         }
         if (CREDIT_KEYWORDS.none { lower.contains(it) }) return null
 
-        val amountMatch = AMOUNT_REGEX.find(combined) ?: return null
-        val numericRaw = amountMatch.groupValues[1].replace(",", "")
-        val parsedDouble = numericRaw.toDoubleOrNull() ?: return null
-        val amountInr = parsedDouble.roundToLong()
-        if (amountInr <= 0L || amountInr > 10_000_000L) return null
+        val amountInr = extractCreditedAmountInr(combined) ?: return null
 
         val senderUpi = UPI_ID_REGEX.find(combined)?.groupValues?.getOrNull(1)
             ?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
@@ -254,6 +307,23 @@ object UpiPaymentMatcher {
         )
     }
 
+    private fun extractCreditedAmountInr(combined: String): Long? {
+        val matches = AMOUNT_REGEX.findAll(combined).toList()
+        if (matches.isEmpty()) return null
+
+        val nonBalanceMatch = matches.firstOrNull { match ->
+            val startIdx = (match.range.first - 28).coerceAtLeast(0)
+            val prefix = combined.substring(startIdx, match.range.first)
+            !BALANCE_PREFIX_REGEX.containsMatchIn(prefix)
+        } ?: matches.first()
+
+        val numericRaw = nonBalanceMatch.groupValues[1].replace(",", "")
+        val parsedDouble = numericRaw.toDoubleOrNull() ?: return null
+        val amountInr = parsedDouble.roundToLong()
+        if (amountInr <= 0L || amountInr > 10_000_000L) return null
+        return amountInr
+    }
+
     fun parseSenderNameAliases(configuredSenderNames: String): List<String> {
         return configuredSenderNames
             .split(',', ';', '|', '\n')
@@ -262,14 +332,16 @@ object UpiPaymentMatcher {
     }
 
     fun matchesConfiguredSenderName(configuredSenderNames: String, candidateName: String): Boolean {
-        val normalizedCandidate = normalizePersonName(candidateName)
+        val normalizedCandidate = stripHonorificPrefix(normalizePersonName(candidateName))
         if (normalizedCandidate.length < 2) return false
         return parseSenderNameAliases(configuredSenderNames).any { alias ->
-            val normAlias = normalizePersonName(alias)
+            val normAlias = stripHonorificPrefix(normalizePersonName(alias))
             normAlias.length >= 2 && (
                 normAlias == normalizedCandidate ||
                     containsWholePhrase(normalizedCandidate, normAlias) ||
-                    containsWholePhrase(normAlias, normalizedCandidate)
+                    containsWholePhrase(normAlias, normalizedCandidate) ||
+                    (normAlias.replace(" ", "").length >= 5 &&
+                        normAlias.replace(" ", "") == normalizedCandidate.replace(" ", ""))
                 )
         }
     }
@@ -343,6 +415,25 @@ object UpiPaymentMatcher {
             )
         }
 
+        // 3b. Tenant mobile number embedded in UPI VPA (e.g., 9618069300@ybl, 9618069300@paytm)
+        val vpaHandleDigits = parsed.senderUpiId.substringBefore("@").filter { it.isDigit() }
+        val phoneVpaMatches = tenants.filter { snap ->
+            val tenantLast10 = normalizePhoneLast10(snap.tenantPhone)
+            tenantLast10.length == 10 && (
+                (vpaHandleDigits.length >= 10 && vpaHandleDigits.endsWith(tenantLast10)) ||
+                    rawLower.contains("$tenantLast10@")
+                )
+        }
+        val resolvedPhoneVpa = resolveSingleUnitByAmount(phoneVpaMatches, parsed.amountInr)
+        if (resolvedPhoneVpa != null) {
+            return MatchedUpiPayment(
+                snapshot = resolvedPhoneVpa,
+                parsed = parsed,
+                matchReason = "Matched mobile UPI (${parsed.senderUpiId.ifBlank { normalizePhoneLast10(resolvedPhoneVpa.tenantPhone) }})",
+                matchedSenderName = parsed.senderNameHint.ifBlank { resolvedPhoneVpa.paymentSenderName.ifBlank { resolvedPhoneVpa.tenantName } }
+            )
+        }
+
         // 4. Tenant Name placed in Tenants Form (matches sender name, title, or notification summary)
         val tenantNameMatches = tenants.filter { snap ->
             matchesNameAgainstNotification(
@@ -400,11 +491,14 @@ object UpiPaymentMatcher {
         if (matches.isEmpty()) return null
         if (matches.size == 1) return matches.first()
 
+        val cleanHint = stripHonorificPrefix(normalizedHint)
+        val cleanTitle = stripHonorificPrefix(normalizedTitle)
+
         // Prefer exact alias match against sender hint or notification title
         val exactMatches = matches.filter { (_, alias) ->
-            val normAlias = normalizePersonName(alias)
-            (normalizedHint.isNotBlank() && normAlias == normalizedHint) ||
-                (normalizedTitle.isNotBlank() && normAlias == normalizedTitle)
+            val normAlias = stripHonorificPrefix(normalizePersonName(alias))
+            (cleanHint.isNotBlank() && (normAlias == cleanHint || normAlias.replace(" ", "") == cleanHint.replace(" ", ""))) ||
+                (cleanTitle.isNotBlank() && (normAlias == cleanTitle || normAlias.replace(" ", "") == cleanTitle.replace(" ", "")))
         }
         if (exactMatches.size == 1) return exactMatches.first()
 
@@ -448,23 +542,26 @@ object UpiPaymentMatcher {
         normalizedTitle: String,
         normalizedSummary: String
     ): Boolean {
-        val normTarget = normalizePersonName(configuredName)
+        val normTarget = stripHonorificPrefix(normalizePersonName(configuredName))
         if (normTarget.length < 3) return false
 
+        val cleanHint = stripHonorificPrefix(normalizedHint)
+        val cleanTitle = stripHonorificPrefix(normalizedTitle)
+
         // Direct / phrase match in extracted sender name hint
-        if (normalizedHint.isNotBlank()) {
-            if (normalizedHint == normTarget ||
-                containsWholePhrase(normalizedHint, normTarget) ||
-                (normalizedHint.length >= 4 && containsWholePhrase(normTarget, normalizedHint))
+        if (cleanHint.isNotBlank()) {
+            if (cleanHint == normTarget ||
+                containsWholePhrase(cleanHint, normTarget) ||
+                (cleanHint.length >= 4 && containsWholePhrase(normTarget, cleanHint))
             ) {
                 return true
             }
         }
 
         // Direct / phrase match in notification title (e.g. GPay/PhonePe sets title to Sender Name)
-        if (normalizedTitle.isNotBlank() && !GENERIC_TITLES.contains(normalizedTitle)) {
-            if (normalizedTitle == normTarget ||
-                containsWholePhrase(normalizedTitle, normTarget)
+        if (cleanTitle.isNotBlank() && !GENERIC_TITLES.contains(normalizedTitle)) {
+            if (cleanTitle == normTarget ||
+                containsWholePhrase(cleanTitle, normTarget)
             ) {
                 return true
             }
@@ -475,12 +572,61 @@ object UpiPaymentMatcher {
             return true
         }
 
-        // Unambiguous multi-word token match (e.g. "Ramesh Sharma" matching "Ramesh Kumar Sharma" in bank SMS)
-        val targetTokens = normTarget.split(" ").filter { it.length >= 2 }
+        // Concatenated bank name match (e.g., "RAMESHKUMAR" in bank SMS vs "Ramesh Kumar" in form)
+        val compactTarget = normTarget.replace(" ", "")
+        if (compactTarget.length >= 5) {
+            val compactHint = cleanHint.replace(" ", "")
+            val compactTitle = cleanTitle.replace(" ", "")
+            val compactSummary = normalizedSummary.replace(" ", "")
+            if (compactSummary.contains(compactTarget) ||
+                (compactHint.length >= 5 && (compactHint.contains(compactTarget) || compactTarget.contains(compactHint))) ||
+                (compactTitle.length >= 5 && !GENERIC_TITLES.contains(normalizedTitle) && compactTitle.contains(compactTarget))
+            ) {
+                return true
+            }
+        }
+
+        val allTargetTokens = normTarget.split(" ").filter { it.isNotBlank() }
+        val targetTokens = allTargetTokens.filter { it.length >= 2 }
+        val summaryTokens = normalizedSummary.split(" ").filter { it.isNotBlank() }.toSet()
+        val hintTokens = cleanHint.split(" ").filter { it.isNotBlank() }.toSet()
+
+        // Unambiguous multi-word token match (handles reversed order & extra middle names, e.g. "YADAV ABINASH" vs "M. Abinash Yadav")
         if (targetTokens.size >= 2) {
-            val summaryTokens = normalizedSummary.split(" ").toSet()
             if (targetTokens.all { summaryTokens.contains(it) }) {
                 return true
+            }
+            // Bank SMS last-word truncation (e.g. "Ramesh Kumar Reddy" truncated by bank to "RAMESH KUMAR RED")
+            val leadingTokens = targetTokens.dropLast(1)
+            val lastToken = targetTokens.last()
+            if (lastToken.length >= 4 && leadingTokens.all { summaryTokens.contains(it) }) {
+                val hasTruncatedLast = summaryTokens.any { st ->
+                    st.length >= 3 &&
+                        st !in PAYMENT_NOISE_WORDS &&
+                        lastToken.startsWith(st)
+                }
+                if (hasTruncatedLast) return true
+            }
+        } else if (targetTokens.size == 1) {
+            // Single main name + optional initial (e.g. "K. Venkatesh" matching "VENKATESH K" or GPay title "Venkatesh")
+            val mainToken = targetTokens.first()
+            if (mainToken.length >= 4) {
+                val initials = allTargetTokens.filter { it.length == 1 }
+                if (initials.isNotEmpty() &&
+                    summaryTokens.contains(mainToken) &&
+                    initials.any { summaryTokens.contains(it) }
+                ) {
+                    return true
+                }
+                if (hintTokens.contains(mainToken)) {
+                    return true
+                }
+                if (cleanTitle.isNotBlank() &&
+                    !GENERIC_TITLES.contains(normalizedTitle) &&
+                    cleanTitle.split(" ").contains(mainToken)
+                ) {
+                    return true
+                }
             }
         }
 
@@ -493,12 +639,19 @@ object UpiPaymentMatcher {
     }
 
     private fun extractSenderName(title: String, text: String, combined: String): String {
-        PAID_YOU_NAME_REGEX.find(title)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.length >= 2 }?.let { return it }
-        PAID_YOU_NAME_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.length >= 2 }?.let { return it }
-        BANK_SLASH_NAME_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.length >= 2 }?.let { return it }
+        PAID_YOU_NAME_REGEX.find(title)?.groupValues?.getOrNull(1)?.trim()?.takeIf { isPlausibleSenderName(it) }?.let { return it }
+        PAID_YOU_NAME_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { isPlausibleSenderName(it) }?.let { return it }
+        BANK_SLASH_NAME_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()?.takeIf { isPlausibleSenderName(it) }?.let { return it }
+        PAREN_NAME_REGEX.findAll(combined)
+            .mapNotNull { it.groupValues.getOrNull(1)?.trim() }
+            .firstOrNull { candidate ->
+                isPlausibleSenderName(candidate) &&
+                    !candidate.lowercase(Locale.ENGLISH).startsWith("upi") &&
+                    !candidate.lowercase(Locale.ENGLISH).startsWith("ref")
+            }?.let { return it }
         FROM_NAME_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()
             ?.takeIf { candidate ->
-                candidate.length >= 2 &&
+                isPlausibleSenderName(candidate) &&
                     !candidate.contains("@") &&
                     !candidate.lowercase(Locale.ENGLISH).startsWith("a/c")
             }?.let { return it }
@@ -512,11 +665,26 @@ object UpiPaymentMatcher {
             !normTitle.contains("rs ") &&
             !normTitle.contains("inr ") &&
             !title.contains("₹") &&
+            !normTitle.startsWith("vm ") &&
+            !normTitle.startsWith("ad ") &&
+            !normTitle.startsWith("jd ") &&
+            !normTitle.startsWith("ax ") &&
+            !normTitle.startsWith("bp ") &&
+            !normTitle.startsWith("cp ") &&
             normTitle.any { it.isLetter() }
         ) {
             return title.trim()
         }
         return ""
+    }
+
+    private fun isPlausibleSenderName(candidate: String): Boolean {
+        val norm = stripHonorificPrefix(normalizePersonName(candidate))
+        if (norm.length < 2) return false
+        if (GENERIC_TITLES.contains(norm)) return false
+        val tokens = norm.split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty() || tokens.all { it in PAYMENT_NOISE_WORDS }) return false
+        return norm.any { it.isLetter() }
     }
 
     private fun inferAppLabel(packageName: String, combinedLower: String): String {
@@ -528,6 +696,18 @@ object UpiPaymentMatcher {
             combinedLower.contains("paytm") -> "Paytm"
             else -> "Payment Alert"
         }
+    }
+
+    private fun stripHonorificPrefix(norm: String): String {
+        if (norm.isBlank()) return ""
+        val tokens = norm.split(" ").filter { it.isNotBlank() }
+        val stripped = tokens.dropWhile { it in HONORIFIC_TOKENS }
+        return if (stripped.isNotEmpty()) stripped.joinToString(" ") else norm
+    }
+
+    private fun normalizePhoneLast10(rawPhone: String): String {
+        val digits = rawPhone.filter { it.isDigit() }
+        return if (digits.length >= 10) digits.takeLast(10) else digits
     }
 
     private fun normalizePersonName(raw: String): String {

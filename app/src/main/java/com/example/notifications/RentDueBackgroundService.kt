@@ -15,7 +15,9 @@ object RentDueBackgroundService {
     const val IMMEDIATE_WORK_NAME = "rent_due_immediate_check"
 
     fun schedulePeriodicChecks(context: Context) {
-        if (!RentReminderStore.isServiceEnabled(context)) {
+        if (!RentReminderStore.isServiceEnabled(context) &&
+            !RentReminderStore.isOverdueAutoReminderEnabled(context)
+        ) {
             cancelPeriodicChecks(context)
             return
         }
@@ -33,7 +35,9 @@ object RentDueBackgroundService {
     }
 
     fun cancelPeriodicChecks(context: Context) {
-        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK_NAME)
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+        wm.cancelUniqueWork(IMMEDIATE_WORK_NAME)
     }
 
     fun runImmediateCheck(context: Context, forceNotify: Boolean = false) {
@@ -51,7 +55,7 @@ object RentDueBackgroundService {
 
     fun setEnabledAndSync(context: Context, enabled: Boolean) {
         RentReminderStore.setServiceEnabled(context, enabled)
-        if (enabled) {
+        if (enabled || RentReminderStore.isOverdueAutoReminderEnabled(context)) {
             schedulePeriodicChecks(context)
             runImmediateCheck(context, forceNotify = false)
         } else {

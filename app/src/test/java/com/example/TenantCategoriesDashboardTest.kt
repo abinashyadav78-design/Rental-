@@ -324,8 +324,7 @@ class TenantCategoriesDashboardTest {
     }
 
     @Test
-    fun `dashboard screen displays residential and commercial collection breakdown and navigates on click`() {
-        var clickedCategory: UnitCategory? = null
+    fun `dashboard screen hides collection by category section and displays total expected amount`() {
         val data = sampleDashboardData(sampleMixedFlats())
 
         composeTestRule.setContent {
@@ -343,31 +342,14 @@ class TenantCategoriesDashboardTest {
                     onNotifyAllPending = {},
                     onOpenCashFlowDetail = {},
                     onOpenPropertySettings = {},
-                    onOpenTenantCategory = { clickedCategory = it }
+                    onOpenTenantCategory = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("dashboard_list")
-            .performScrollToNode(hasTestTag("dashboard_category_collection_card"))
-        composeTestRule.onNodeWithTag("dashboard_category_collection_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Collection by Category").assertIsDisplayed()
-        composeTestRule.onNodeWithText("₹15,000").assertIsDisplayed()
-        composeTestRule.onNodeWithText("₹25,000").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Residential 37%").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Commercial Shops 63%").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("dashboard_commercial_collection_tile").performClick()
-        assertEquals(UnitCategory.COMMERCIAL, clickedCategory)
-
-        composeTestRule.onNodeWithTag("dashboard_residential_collection_tile").performClick()
-        assertEquals(UnitCategory.RESIDENTIAL, clickedCategory)
-
-        composeTestRule.onNodeWithTag("dashboard_residential_total_text", useUnmergedTree = true)
-            .assertTextEquals("Total: ₹15,000")
-        composeTestRule.onNodeWithTag("dashboard_commercial_total_text", useUnmergedTree = true)
-            .assertTextEquals("Total: ₹43,000")
+        composeTestRule.onNodeWithTag("dashboard_category_collection_card").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Collection by Category").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("dashboard_list")
             .performScrollToNode(hasTestTag("dashboard_total_expected_card"))
@@ -391,7 +373,7 @@ class TenantCategoriesDashboardTest {
                 waterBillAmount = 500L,
                 pendingAmount = 0L
             ),
-            // Partially paid flat: bill = 10,000 + 800 + 500 + 500 = 11,800; paid 5,000 -> pending 6,800
+            // Partially paid flat: bill = 10,000 + 500 (res common) + 500 (water) = 11,000 (individual elec 800 excluded); paid 5,000 -> pending 6,000
             FlatUnit(
                 id = "f2",
                 flatNumber = "102",
@@ -402,9 +384,9 @@ class TenantCategoriesDashboardTest {
                 electricityBillAmount = 800L,
                 commonElectricityAmount = 500L,
                 waterBillAmount = 500L,
-                pendingAmount = 6800L
+                pendingAmount = 6000L
             ),
-            // Paid shop with utilities: 25,000 + 2,000 + 500 = 27,500
+            // Paid shop: bill = 25,000 (individual elec and residential-only common elec excluded)
             FlatUnit(
                 id = "s1",
                 flatNumber = "S-01",
@@ -416,7 +398,7 @@ class TenantCategoriesDashboardTest {
                 commonElectricityAmount = 500L,
                 pendingAmount = 0L
             ),
-            // Unpaid shop with full bill pending: 20,000 + 1,500 + 500 = 22,000
+            // Unpaid shop with full bill pending: 20,000
             FlatUnit(
                 id = "s2",
                 flatNumber = "S-02",
@@ -426,7 +408,7 @@ class TenantCategoriesDashboardTest {
                 monthlyRent = 20000L,
                 electricityBillAmount = 1500L,
                 commonElectricityAmount = 500L,
-                pendingAmount = 22000L
+                pendingAmount = 20000L
             ),
             // Vacant flat must NOT be counted in expected/collected/pending totals
             FlatUnit(
@@ -449,7 +431,7 @@ class TenantCategoriesDashboardTest {
             )
         )
 
-        // Stale manual property rentTarget (50,000) must NOT override actual flats + shops total (75,300)
+        // Stale manual property rentTarget (50,000) must NOT override actual flats + shops total (69,000)
         val totals = RentLedgerViewModel.computeDashboardTotals(
             flats = flats,
             inflowCashFlows = inflows,
@@ -461,30 +443,30 @@ class TenantCategoriesDashboardTest {
         assertEquals(2, totals.commercialCount)
         assertEquals(2, totals.commercialOccupiedCount)
 
-        // Residential: 14,000 + 11,800 = 25,800
-        assertEquals(25800L, totals.residentialExpectedAmount)
-        // Commercial: 27,500 + 22,000 = 49,500
-        assertEquals(49500L, totals.commercialExpectedAmount)
-        // Total Expected = 25,800 + 49,500 = 75,300
-        assertEquals(75300L, totals.totalExpectedAmount)
+        // Residential: (12,000 + 500 + 500 = 13,000) + (10,000 + 500 + 500 = 11,000) = 24,000
+        assertEquals(24000L, totals.residentialExpectedAmount)
+        // Commercial: 25,000 + 20,000 = 45,000
+        assertEquals(45000L, totals.commercialExpectedAmount)
+        // Total Expected = 24,000 + 45,000 = 69,000
+        assertEquals(69000L, totals.totalExpectedAmount)
         assertEquals(67000L, totals.totalMonthlyRent)
-        assertEquals(75300L, totals.effectiveRentTarget)
+        assertEquals(69000L, totals.effectiveRentTarget)
 
-        // Collected: Residential (14,000 + 5,000 = 19,000) + Commercial (27,500 + 0 = 27,500) = 46,500
-        assertEquals(19000L, totals.residentialCollected)
-        assertEquals(27500L, totals.commercialCollected)
-        assertEquals(46500L, totals.totalCollected)
+        // Collected: Residential (13,000 + 5,000 = 18,000) + Commercial (25,000 + 0 = 25,000) = 43,000
+        assertEquals(18000L, totals.residentialCollected)
+        assertEquals(25000L, totals.commercialCollected)
+        assertEquals(43000L, totals.totalCollected)
 
-        // Pending: Residential (6,800) + Commercial (22,000) = 28,800
-        assertEquals(6800L, totals.residentialPending)
-        assertEquals(22000L, totals.commercialPending)
-        assertEquals(28800L, totals.pendingRentTotal)
+        // Pending: Residential (6,000) + Commercial (20,000) = 26,000
+        assertEquals(6000L, totals.residentialPending)
+        assertEquals(20000L, totals.commercialPending)
+        assertEquals(26000L, totals.pendingRentTotal)
 
         // Exact reconciliation: Collected + Pending == Total Expected
         assertEquals(totals.totalExpectedAmount, totals.totalCollected + totals.pendingRentTotal)
 
-        // Target %: 46,500 * 100 / 75,300 = 61%
-        assertEquals(61, totals.rentTargetPercent)
+        // Target %: 43,000 * 100 / 69,000 = 62%
+        assertEquals(62, totals.rentTargetPercent)
         assertEquals(2, totals.paidFlatsCount)
         assertEquals(2, totals.pendingFlatsCount)
     }

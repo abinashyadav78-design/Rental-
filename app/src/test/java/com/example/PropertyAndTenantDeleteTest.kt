@@ -80,8 +80,8 @@ class PropertyAndTenantDeleteTest {
                     properties = listOf(prop1, prop2),
                     activeProperty = prop1,
                     onSelectProperty = {},
-                    onCreateProperty = { _, _, _, _, _, _ -> },
-                    onUpdatePropertyDetails = { _, _, _, _, _, _, _, _ -> },
+                    onCreateProperty = { _, _, _, _, _, _, _ -> },
+                    onUpdatePropertyDetails = { _, _, _, _, _, _, _, _, _ -> },
                     onDismiss = {},
                     onDeleteProperty = { deletedProperty = it }
                 )

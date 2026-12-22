@@ -357,7 +357,7 @@ fun AutoGenerateBillsScheduleSheet(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             Text(
-                                text = "Includes monthly rent, residential common current & water charges, applies any advance credits, and prepares every occupied unit's bill automatically via Firebase Cloud Scheduler (1st of month) & background sync.",
+                                text = "Includes monthly rent, residential common current & water charges, applies advance credits, and automatically sends bill SMS messages to occupied tenants in the background when generated.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,17 +33,22 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CrisisAlert
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Domain
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import com.example.data.model.SubscriptionRecord
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -72,15 +79,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
@@ -93,16 +102,26 @@ import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
 import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
+import com.example.data.model.PropertyUnitType
 import com.example.data.model.UnitCategory
 import com.example.data.model.UserAccountProfile
 import com.example.notifications.RentDueCalculator
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.theme.MintFixed
 import com.example.ui.theme.OnMintFixed
 import com.example.ui.theme.OnPeachTertiaryFixed
 import com.example.ui.theme.OnSoftLavenderBadge
 import com.example.ui.theme.PeachTertiaryFixed
 import com.example.ui.theme.SoftLavenderBadge
+import com.example.ui.theme.WhatsAppGreenAccent
+import com.example.util.PlatformActions
+import com.example.util.RentBillPdfGenerator
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -475,8 +494,8 @@ fun PropertySwitcherSheet(
     properties: List<PropertyConfig>,
     activeProperty: PropertyConfig,
     onSelectProperty: (String) -> Unit,
-    onCreateProperty: (String, String, String, Long, Long, String) -> Unit,
-    onUpdatePropertyDetails: (String, String, String, String, Long, Long, Long, String) -> Unit,
+    onCreateProperty: (String, String, String, Long, Long, String, PropertyUnitType) -> Unit,
+    onUpdatePropertyDetails: (String, String, String, String, Long, Long, Long, String, PropertyUnitType) -> Unit,
     onDismiss: () -> Unit,
     onDeleteProperty: (PropertyConfig) -> Unit = {}
 ) {
@@ -519,6 +538,9 @@ fun PropertySwitcherSheet(
     }
     var upiId by remember(activeProperty.id, mode) {
         mutableStateOf(if (mode == "edit") activeProperty.upiId else "")
+    }
+    var propertyUnitType by remember(activeProperty.id, mode) {
+        mutableStateOf(if (mode == "edit") activeProperty.propertyUnitTypeEnum else PropertyUnitType.BOTH)
     }
 
     ModalBottomSheet(
@@ -577,11 +599,16 @@ fun PropertySwitcherSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Rounded.Apartment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_estate_ledger_logo),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(34.dp)
+                                )
                                 Column {
                                     Text(prop.name, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        text = "${prop.address} • Target ${formatInr(prop.rentTarget)}",
+                                        text = "${prop.propertyUnitTypeEnum.shortLabel} • Target ${formatInr(prop.rentTarget)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.secondary
                                     )
@@ -687,6 +714,104 @@ fun PropertySwitcherSheet(
                     }
                 }
             } else {
+                // Property Unit Type Selector: Only Residential, Only Commercial, or Both
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Property Category",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("property_unit_type_selector"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val options = listOf(
+                            Triple(
+                                PropertyUnitType.RESIDENTIAL_ONLY,
+                                "Only Residential",
+                                Icons.Rounded.Apartment
+                            ),
+                            Triple(
+                                PropertyUnitType.COMMERCIAL_ONLY,
+                                "Only Commercial",
+                                Icons.Rounded.Storefront
+                            ),
+                            Triple(
+                                PropertyUnitType.BOTH,
+                                "Both",
+                                Icons.Rounded.Domain
+                            )
+                        )
+                        options.forEach { (typeOption, optionLabel, iconVec) ->
+                            val selected = propertyUnitType == typeOption
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = if (selected) {
+                                    null
+                                } else {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 60.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { propertyUnitType = typeOption }
+                                    .testTag("property_type_${typeOption.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = iconVec,
+                                        contentDescription = optionLabel,
+                                        tint = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = optionLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = when (propertyUnitType) {
+                            PropertyUnitType.RESIDENTIAL_ONLY -> "Tenants & Bills will show only the Residential tab."
+                            PropertyUnitType.COMMERCIAL_ONLY -> "Tenants & Bills will show only the Commercial tab."
+                            PropertyUnitType.BOTH -> "Tenants & Bills will show both Residential and Commercial tabs."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -737,7 +862,7 @@ fun PropertySwitcherSheet(
                     OutlinedTextField(
                         value = upiId,
                         onValueChange = { upiId = it },
-                        label = { Text("Collection UPI ID (for Bill Links)") },
+                        label = { Text("Collection UPI ID or Razorpay Link") },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f)
                     )
@@ -760,9 +885,27 @@ fun PropertySwitcherSheet(
                             val t = targetText.toLongOrNull() ?: 0L
                             val th = (thresholdText.toLongOrNull() ?: 250L).coerceAtLeast(1L)
                             if (mode == "edit") {
-                                onUpdatePropertyDetails(activeProperty.id, name, subTitle, address, b, t, th, upiId)
+                                onUpdatePropertyDetails(
+                                    activeProperty.id,
+                                    name,
+                                    subTitle,
+                                    address,
+                                    b,
+                                    t,
+                                    th,
+                                    upiId,
+                                    propertyUnitType
+                                )
                             } else {
-                                onCreateProperty(name, subTitle.ifBlank { name }, address, b, t, upiId)
+                                onCreateProperty(
+                                    name,
+                                    subTitle.ifBlank { name },
+                                    address,
+                                    b,
+                                    t,
+                                    upiId,
+                                    propertyUnitType
+                                )
                             }
                             onDismiss()
                         },
@@ -1005,12 +1148,42 @@ fun NewCycleSheet(
 fun DispatchReceiptSheet(
     flat: FlatUnit,
     property: PropertyConfig,
-    onResendWhatsApp: () -> Unit,
-    onResendSms: () -> Unit,
+    onSendPdfViaWhatsApp: (File) -> Unit,
+    onOpenPdf: (File) -> Unit,
+    onSharePdf: (File) -> Unit,
     onCollectRent: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var generatedPdfFile by remember(flat.id, property.cycleMonth) { mutableStateOf<File?>(null) }
+    var isGeneratingPdf by remember(flat.id, property.cycleMonth) { mutableStateOf(true) }
+    var pdfGenerationFailed by remember(flat.id, property.cycleMonth) { mutableStateOf(false) }
+
+    LaunchedEffect(
+        flat.id,
+        flat.monthlyRent,
+        flat.pendingAmount,
+        flat.status,
+        flat.waterBillAmount,
+        flat.commonElectricityAmount,
+        flat.electricityBillAmount,
+        property.cycleMonth
+    ) {
+        isGeneratingPdf = true
+        pdfGenerationFailed = false
+        val file = withContext(Dispatchers.IO) {
+            RentBillPdfGenerator.generateReceiptPdf(
+                context = context,
+                property = property,
+                flat = flat
+            )
+        }
+        generatedPdfFile = file
+        isGeneratingPdf = false
+        pdfGenerationFailed = file == null
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1020,7 +1193,8 @@ fun DispatchReceiptSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 28.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -1028,15 +1202,119 @@ fun DispatchReceiptSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Dispatch Receipt • Flat ${flat.flatNumber}", style = MaterialTheme.typography.titleLarge)
-                    Text("${flat.tenantName} • ${flat.tenantPhone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Receipt PDF • ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${flat.tenantName.ifBlank { "Resident" }} • ${flat.effectiveWhatsAppNumberRaw.ifBlank { "No phone" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close")
                 }
             }
 
+            // Converted PDF status card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (pdfGenerationFailed) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                } else {
+                    MintFixed.copy(alpha = 0.45f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (pdfGenerationFailed) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("receipt_pdf_status_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (pdfGenerationFailed) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isGeneratingPdf) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureAsPdf,
+                                contentDescription = "Receipt PDF",
+                                tint = if (pdfGenerationFailed) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimary
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                isGeneratingPdf -> "Converting receipt to PDF..."
+                                pdfGenerationFailed -> "Could not create PDF"
+                                else -> "Receipt PDF Ready"
+                            },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val pdfFile = generatedPdfFile
+                        val subtitleText = when {
+                            isGeneratingPdf -> "Preparing itemized receipt for ${property.cycleMonth}"
+                            pdfFile != null -> {
+                                val kb = (pdfFile.length() / 1024L).coerceAtLeast(1L)
+                                "${pdfFile.name} • ${kb} KB"
+                            }
+                            else -> "Please close and tap Receipt again to retry."
+                        }
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Receipt breakdown preview
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -1048,56 +1326,117 @@ fun DispatchReceiptSheet(
                     val activeDiscom = remember(property.electricityBoardId, property.electricityState, property.address, property.name) {
                         IndiaElectricityCatalog.resolveForProperty(property)
                     }
+                    val dueDateLabel = remember(flat.nextDueLabel, property.cycleMonth) {
+                        PlatformActions.resolveBillDueDateText(flat, property.cycleMonth)
+                    }
                     InfoPairRow("Cycle Month:", property.cycleMonth)
-                    InfoPairRow("Delivery Status:", flat.billStatusDetail)
-                    InfoPairRow("Rent:", formatInr(flat.monthlyRent))
-                    InfoPairRow("Electricity (${activeDiscom.shortName} • ${flat.unitsConsumed}U):", formatInr(flat.electricityBillAmount))
-                    if (flat.currMeterReading > 0L || flat.prevMeterReading > 0L) {
+                    InfoPairRow("Due Date:", dueDateLabel)
+                    InfoPairRow(
+                        "Payment Status:",
+                        if (flat.isRentSettled) "Paid / Settled" else "Pending Due"
+                    )
+                    InfoPairRow("Monthly Rent:", formatInr(flat.monthlyRent))
+                    if (flat.effectiveCommonElectricityForBill > 0L) {
+                        InfoPairRow("Common Current Bill:", formatInr(flat.effectiveCommonElectricityForBill))
+                    }
+                    if (flat.waterBillAmount > 0L) {
+                        InfoPairRow("Water Charges:", formatInr(flat.waterBillAmount))
+                    }
+                    if (flat.electricityBillAmount > 0L) {
                         InfoPairRow(
-                            "Meter Reading (Prev → Curr):",
-                            "${flat.prevMeterReading} → ${flat.currMeterReading} (${flat.unitsConsumed} U)"
+                            "Electricity (${activeDiscom.shortName}):",
+                            formatInr(flat.electricityBillAmount)
                         )
                     }
                     if (flat.uscNumber.isNotBlank()) {
                         InfoPairRow("${activeDiscom.consumerIdLabel}:", flat.uscNumber)
                     }
-                    if (flat.commonElectricityAmount > 0L) {
-                        InfoPairRow("Common Current Bill:", formatInr(flat.commonElectricityAmount))
-                    }
-                    InfoPairRow("Water:", formatInr(flat.waterBillAmount))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     InfoPairRow("Total Cycle Bill:", formatInr(flat.totalPayableBill))
-                    InfoPairRow("Current Pending:", formatInr(flat.pendingAmount))
+                    InfoPairRow(
+                        "Current Balance Due:",
+                        if (flat.isRentSettled) formatInr(0L) else formatInr(flat.effectivePendingAmount.takeIf { it > 0L } ?: flat.totalPayableBill)
+                    )
                 }
             }
 
+            // Primary action: Send converted PDF on WhatsApp
+            Button(
+                onClick = {
+                    val pdf = generatedPdfFile ?: return@Button
+                    onSendPdfViaWhatsApp(pdf)
+                    onDismiss()
+                },
+                enabled = !isGeneratingPdf && generatedPdfFile != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .height(50.dp)
+                    .testTag("receipt_send_whatsapp_pdf_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = WhatsAppGreenAccent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Send Receipt PDF on WhatsApp",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            // Secondary actions: Open PDF & Share PDF
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = {
-                        onResendSms()
-                        onDismiss()
+                        val pdf = generatedPdfFile ?: return@OutlinedButton
+                        onOpenPdf(pdf)
                     },
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    enabled = !isGeneratingPdf && generatedPdfFile != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .height(46.dp)
+                        .testTag("receipt_open_pdf_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("SMS")
-                }
-                Button(
-                    onClick = {
-                        onResendWhatsApp()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1.2f).height(46.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("WhatsApp")
+                    Text("Open PDF")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val pdf = generatedPdfFile ?: return@OutlinedButton
+                        onSharePdf(pdf)
+                    },
+                    enabled = !isGeneratingPdf && generatedPdfFile != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .height(46.dp)
+                        .testTag("receipt_share_pdf_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share PDF")
                 }
             }
 
@@ -1107,7 +1446,11 @@ fun DispatchReceiptSheet(
                         onDismiss()
                         onCollectRent()
                     },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .height(46.dp)
+                        .testTag("receipt_record_settlement_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -1128,13 +1471,7 @@ fun NotificationsSheet(
     onActionFlat: (FlatUnit) -> Unit,
     hasNotificationPermission: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
-    onRunReminderCheckNow: () -> Unit = {},
-    upiListenerEnabled: Boolean = false,
-    upiAutoSyncEnabled: Boolean = true,
-    lastDetectedUpiSummary: String = "",
-    onOpenNotificationAccessSettings: () -> Unit = {},
-    onToggleUpiAutoSync: (Boolean) -> Unit = {},
-    onVerifyIncomingUpiPayment: ((FlatUnit, Long) -> Unit)? = null
+    onRunReminderCheckNow: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val alerts = remember(flats, thresholdUnits) {
@@ -1145,22 +1482,6 @@ fun NotificationsSheet(
                     RentDueCalculator.daysUntilDue(flat) == 3)
         }
     }
-    val occupiedFlats = remember(flats) {
-        flats.filter { it.flatStatusEnum != FlatStatus.VACANT && it.tenantName.isNotBlank() }
-    }
-    val senderConfiguredFlats = remember(occupiedFlats) {
-        occupiedFlats.filter { it.paymentSenderName.isNotBlank() || it.tenantUpiId.isNotBlank() }
-    }
-    var selectedTestFlat by remember(senderConfiguredFlats, occupiedFlats) {
-        mutableStateOf(senderConfiguredFlats.firstOrNull() ?: occupiedFlats.firstOrNull())
-    }
-    var testAmountText by remember(selectedTestFlat?.id) {
-        val defaultAmt = selectedTestFlat?.let {
-            it.pendingAmount.takeIf { p -> p > 0L } ?: it.monthlyRent.takeIf { r -> r > 0L } ?: 1000L
-        } ?: 0L
-        mutableStateOf(if (defaultAmt > 0L) defaultAmt.toString() else "")
-    }
-    var showVerifyPanel by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1182,187 +1503,10 @@ fun NotificationsSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Property Alerts & UPI Auto-Sync", style = MaterialTheme.typography.titleLarge)
+                    Text("Property Alerts", style = MaterialTheme.typography.titleLarge)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close")
-                }
-            }
-
-            // UPI Auto-Receive & Owner Notification Card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (upiListenerEnabled && upiAutoSyncEnabled) MintFixed.copy(alpha = 0.4f)
-                else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (upiListenerEnabled && upiAutoSyncEnabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("upi_auto_receive_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.QrCode2,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column {
-                                Text(
-                                    text = "Auto-Update Rent from Notifications",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${occupiedFlats.size} active tenants (${senderConfiguredFlats.size} with custom Sender Name / UPI)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = upiAutoSyncEnabled,
-                            onCheckedChange = onToggleUpiAutoSync
-                        )
-                    }
-
-                    Text(
-                        text = if (upiListenerEnabled) {
-                            "Notification listener is active. Incoming GPay, PhonePe, Paytm, Bank alerts AND TGSPDCL / state DISCOM bill & payment-done messages are auto-matched by Tenant Sender Name & USC Number."
-                        } else {
-                            "Grant Notification Access so RentLedger can automatically collect incoming UPI rent alerts AND TGSPDCL / state DISCOM electricity bill & payment-done messages matched by each tenant's USC number."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (lastDetectedUpiSummary.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest
-                        ) {
-                            Text(
-                                text = "Last Auto-Synced: $lastDetectedUpiSummary",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenNotificationAccessSettings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("enable_upi_listener_button"),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = if (upiListenerEnabled) "Listener Settings" else "Enable UPI Auto-Detect",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                        if (onVerifyIncomingUpiPayment != null && occupiedFlats.isNotEmpty()) {
-                            OutlinedButton(
-                                onClick = { showVerifyPanel = !showVerifyPanel },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("toggle_verify_upi_button"),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text(
-                                    text = if (showVerifyPanel) "Hide Test" else "Test UPI Alert",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                    }
-
-                    if (showVerifyPanel && onVerifyIncomingUpiPayment != null && selectedTestFlat != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        val previewSender = selectedTestFlat?.let { f ->
-                            f.paymentSenderName.split(',', ';').firstOrNull { it.isNotBlank() }?.trim()
-                                .orEmpty().ifBlank { f.tenantName }
-                        }.orEmpty()
-                        Text(
-                            text = "Test Notification Match by Sender Name (\"$previewSender\") → Auto-updates Dashboard Rent Received",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            (senderConfiguredFlats.ifEmpty { occupiedFlats }).forEach { flat ->
-                                val isSel = flat.id == selectedTestFlat?.id
-                                val chipLabel = flat.paymentSenderName.split(',', ';')
-                                    .firstOrNull { it.isNotBlank() }?.trim()
-                                    .orEmpty().ifBlank { flat.tenantName.substringBefore(" ") }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { selectedTestFlat = flat }
-                                ) {
-                                    Text(
-                                        text = "${flat.flatNumber} • $chipLabel",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = testAmountText,
-                                onValueChange = { testAmountText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Received Amount ₹") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            val parsedTestAmt = testAmountText.toLongOrNull() ?: 0L
-                            Button(
-                                onClick = {
-                                    val target = selectedTestFlat
-                                    if (target != null && parsedTestAmt > 0L) {
-                                        onVerifyIncomingUpiPayment(target, parsedTestAmt)
-                                        showVerifyPanel = false
-                                    }
-                                },
-                                enabled = parsedTestAmt > 0L,
-                                modifier = Modifier.testTag("confirm_test_upi_payment_button"),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Receive", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
                 }
             }
 
@@ -1473,7 +1617,11 @@ fun AccountSheet(
     onDismiss: () -> Unit,
     userProfile: UserAccountProfile? = null,
     authCreationTimestampMillis: Long? = null,
-    vaultSummary: AccountVaultSummary = AccountVaultSummary()
+    vaultSummary: AccountVaultSummary = AccountVaultSummary(),
+    @Suppress("UNUSED_PARAMETER") activeSubscription: SubscriptionRecord? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenSubscription: () -> Unit = {},
+    onOpenWebsitePreview: () -> Unit = {},
+    onOpenVideoTour: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmReset by remember { mutableStateOf(false) }
@@ -1721,6 +1869,42 @@ fun AccountSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenVideoTour()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("watch_video_tour_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(Icons.Rounded.SmartDisplay, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Watch Narrated Video Tour (8 Screens)", style = MaterialTheme.typography.labelLarge)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onOpenWebsitePreview()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("preview_product_website_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Preview Product Website & Case Studies", style = MaterialTheme.typography.labelLarge)
             }
 
             if (!confirmReset) {

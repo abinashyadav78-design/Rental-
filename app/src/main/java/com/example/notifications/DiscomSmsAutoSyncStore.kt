@@ -30,18 +30,52 @@ object DiscomSmsAutoSyncStore {
     private const val KEY_LAST_DETECTED_SUMMARY = "discom_last_detected_summary"
     private const val KEY_ACTIVE_PROPERTY_ID = "discom_active_property_id"
     private const val KEY_ACTIVE_PROPERTY_NAME = "discom_active_property_name"
+    private const val KEY_OWNER_USER_ID = "owner_user_id"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    fun getOwnerUserId(context: Context): String =
+        prefs(context).getString(KEY_OWNER_USER_ID, "").orEmpty()
+
+    @Synchronized
+    fun ensureActiveUser(context: Context, userId: String): Boolean {
+        val cleanUid = userId.trim()
+        val storedUid = getOwnerUserId(context)
+        if (cleanUid.isBlank()) {
+            val hadData = storedUid.isNotBlank() ||
+                prefs(context).contains(KEY_USC_SNAPSHOTS) ||
+                prefs(context).contains(KEY_PENDING_EVENTS) ||
+                prefs(context).contains(KEY_ACTIVE_PROPERTY_ID)
+            clearAll(context)
+            return hadData
+        }
+        if (storedUid != cleanUid) {
+            prefs(context).edit(commit = true) {
+                clear()
+                putString(KEY_OWNER_USER_ID, cleanUid)
+            }
+            return true
+        }
+        return false
+    }
+
     fun getLastDetectedSummary(context: Context): String =
         prefs(context).getString(KEY_LAST_DETECTED_SUMMARY, "").orEmpty()
 
-    fun saveActivePropertyContext(context: Context, propertyId: String, propertyName: String) {
+    fun saveActivePropertyContext(
+        context: Context,
+        propertyId: String,
+        propertyName: String,
+        ownerUserId: String? = null
+    ) {
         if (propertyId.isBlank()) return
-        prefs(context).edit {
+        prefs(context).edit(commit = true) {
             putString(KEY_ACTIVE_PROPERTY_ID, propertyId)
             putString(KEY_ACTIVE_PROPERTY_NAME, propertyName.ifBlank { "Property" })
+            if (!ownerUserId.isNullOrBlank()) {
+                putString(KEY_OWNER_USER_ID, ownerUserId.trim())
+            }
         }
     }
 
@@ -51,7 +85,11 @@ object DiscomSmsAutoSyncStore {
     fun getActivePropertyName(context: Context): String =
         prefs(context).getString(KEY_ACTIVE_PROPERTY_NAME, "Property").orEmpty().ifBlank { "Property" }
 
-    fun saveUscSnapshots(context: Context, snapshots: List<TenantUscSnapshot>) {
+    fun saveUscSnapshots(
+        context: Context,
+        snapshots: List<TenantUscSnapshot>,
+        ownerUserId: String? = null
+    ) {
         val array = JSONArray()
         snapshots.forEach { snap ->
             array.put(
@@ -68,7 +106,12 @@ object DiscomSmsAutoSyncStore {
                 }
             )
         }
-        prefs(context).edit { putString(KEY_USC_SNAPSHOTS, array.toString()) }
+        prefs(context).edit(commit = true) {
+            putString(KEY_USC_SNAPSHOTS, array.toString())
+            if (!ownerUserId.isNullOrBlank()) {
+                putString(KEY_OWNER_USER_ID, ownerUserId.trim())
+            }
+        }
     }
 
     fun getUscSnapshots(context: Context): List<TenantUscSnapshot> {
@@ -194,7 +237,7 @@ object DiscomSmsAutoSyncStore {
     }
 
     fun clearAll(context: Context) {
-        prefs(context).edit { clear() }
+        prefs(context).edit(commit = true) { clear() }
     }
 
     private fun serializeEvents(list: List<PendingDiscomSmsEvent>): String {

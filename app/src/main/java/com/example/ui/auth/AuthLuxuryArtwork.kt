@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -413,85 +416,33 @@ internal fun LuxuryTowerEmblem(
             )
         }
 
-        // Center 3D Glass Emblem Outer Shell (112.dp)
+        // Center Brand Emblem Outer Frame (114.dp) displaying uploaded Estate Ledger icon
         Box(
             modifier = Modifier
-                .size(112.dp)
-                .clip(CircleShape)
+                .size(114.dp)
+                .clip(RoundedCornerShape(28.dp))
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            AuthAmber500.copy(alpha = 0.45f),
-                            AuthEmerald500.copy(alpha = 0.65f),
-                            AuthEmerald300.copy(alpha = 0.85f)
+                            AuthAmber500.copy(alpha = 0.55f),
+                            AuthEmerald500.copy(alpha = 0.72f),
+                            AuthEmerald300.copy(alpha = 0.90f)
                         ),
                         start = Offset(0f, Float.POSITIVE_INFINITY),
                         end = Offset(Float.POSITIVE_INFINITY, 0f)
                     )
                 )
-                .padding(3.5.dp),
+                .padding(3.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Inner Deep Emerald Disc
-            Box(
+            Image(
+                painter = painterResource(R.drawable.ic_estate_ledger_logo),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                AuthDiscTop,
-                                AuthDiscMid,
-                                AuthDiscBottom
-                            )
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = AuthEmerald300.copy(alpha = 0.30f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                // Diagonal translucent glass shimmer sheen
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    rotate(degrees = 45f) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = 0.11f),
-                                    Color.Transparent
-                                ),
-                                startX = size.width * 0.25f,
-                                endX = size.width * 0.75f
-                            ),
-                            topLeft = Offset(-size.width * 0.2f, -size.height * 0.2f),
-                            size = Size(size.width * 1.4f, size.height * 1.4f)
-                        )
-                    }
-                }
-
-                // Stylized Luxury High-Rise Architectural Key Emblem
-                LuxuryTowerKeyCanvas(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .offset(y = (-4).dp)
-                )
-
-                // Tiny "PRO-EDITION" label at the bottom of the disc
-                Text(
-                    text = stringResource(R.string.auth_pro_edition),
-                    fontFamily = PlusJakartaSansFontFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 7.5.sp,
-                    letterSpacing = 1.4.sp,
-                    color = AuthEmerald300.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 10.dp)
-                )
-            }
+                    .clip(RoundedCornerShape(25.dp))
+            )
         }
 
         // Orbiting golden satellite dot with expanding ping halo at top-right

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.FlatUnit
+import com.example.data.model.PropertyUnitType
 import com.example.data.model.UnitCategory
 import com.example.ui.theme.AiAccentIndigo
 import com.example.ui.theme.HeroEmeraldEnd
@@ -77,33 +78,38 @@ fun TenantCategoryGradientTabs(
     residentialCount: Int,
     commercialCount: Int,
     onSelectCategory: (UnitCategory) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    propertyUnitType: PropertyUnitType = PropertyUnitType.BOTH
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        GreenGradientCategoryTab(
-            title = "Residential",
-            countLabel = "$residentialCount ${if (residentialCount == 1) "Flat" else "Flats"}",
-            icon = Icons.Rounded.Apartment,
-            selected = selectedCategory == UnitCategory.RESIDENTIAL,
-            onClick = { onSelectCategory(UnitCategory.RESIDENTIAL) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("tenant_category_tab_residential")
-        )
-        GreenGradientCategoryTab(
-            title = "Commercial",
-            countLabel = "$commercialCount ${if (commercialCount == 1) "Shop" else "Shops"}",
-            icon = Icons.Rounded.Storefront,
-            selected = selectedCategory == UnitCategory.COMMERCIAL,
-            onClick = { onSelectCategory(UnitCategory.COMMERCIAL) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("tenant_category_tab_commercial")
-        )
+        if (propertyUnitType.includesResidential) {
+            GreenGradientCategoryTab(
+                title = "Residential",
+                countLabel = "$residentialCount ${if (residentialCount == 1) "Flat" else "Flats"}",
+                icon = Icons.Rounded.Apartment,
+                selected = selectedCategory == UnitCategory.RESIDENTIAL,
+                onClick = { onSelectCategory(UnitCategory.RESIDENTIAL) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_category_tab_residential")
+            )
+        }
+        if (propertyUnitType.includesCommercial) {
+            GreenGradientCategoryTab(
+                title = "Commercial",
+                countLabel = "$commercialCount ${if (commercialCount == 1) "Shop" else "Shops"}",
+                icon = Icons.Rounded.Storefront,
+                selected = selectedCategory == UnitCategory.COMMERCIAL,
+                onClick = { onSelectCategory(UnitCategory.COMMERCIAL) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_category_tab_commercial")
+            )
+        }
     }
 }
 
@@ -251,27 +257,27 @@ fun TenantCategorySummaryBar(
             )
             Surface(
                 shape = CircleShape,
-                color = SoftMintBadge,
+                color = HeroEmeraldStart,
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable(onClick = onQuickAddUnit)
                     .testTag(addTag)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = if (isCommercial) "Add shop" else "Add flat",
-                        tint = OnMintFixed,
+                        tint = Color.White,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = if (isCommercial) "Shop" else "Flat",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = OnMintFixed
+                        color = Color.White
                     )
                 }
             }
@@ -438,27 +444,27 @@ fun TenantCategoryAccordionSection(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = badgeBg,
+                            color = HeroEmeraldStart,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(onClick = onQuickAddUnit)
                                 .testTag(addTag)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = if (isCommercial) "Add shop" else "Add flat",
-                                    tint = badgeTint,
+                                    tint = Color.White,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = if (isCommercial) "Shop" else "Flat",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = badgeTint
+                                    color = Color.White
                                 )
                             }
                         }

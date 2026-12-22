@@ -242,26 +242,26 @@ class RentPendingSettlementTest {
         }
         composeTestRule.waitForIdle()
 
-        // Unpaid flat must display red Due text and manual Mark Rent Received button
+        // Unpaid flat exposes manual Mark Rent Received inside its overflow menu
         composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasTestTag("rent_status_badge_101"))
-        composeTestRule.onNodeWithTag("rent_status_badge_101")
+            .performScrollToNode(hasTestTag("tenant_card_accordion_101"))
+        composeTestRule.onNodeWithTag("tenant_menu_101", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("Due", substring = true)
-
-        composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasTestTag("collect_rent_101"))
+            .performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("collect_rent_101")
             .assertIsDisplayed()
             .performClick()
         assertEquals("f_unpaid", manualCollectFlat?.id)
 
-        // Settled flat displays Rent Settled badge
+        // Settled flat does not expose Mark Rent Received inside its overflow menu
         composeTestRule.onNodeWithTag("tenants_list")
-            .performScrollToNode(hasTestTag("rent_status_badge_102"))
-        composeTestRule.onNodeWithTag("rent_status_badge_102")
+            .performScrollToNode(hasTestTag("tenant_card_accordion_102"))
+        composeTestRule.onNodeWithTag("tenant_menu_102", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("Rent Settled", substring = true)
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("collect_rent_102").assertDoesNotExist()
     }
 
     @Test
@@ -311,13 +311,15 @@ class RentPendingSettlementTest {
         }
         composeTestRule.waitForIdle()
 
-        // Unpaid bill shows red Due text and manual Mark Rent Received button
+        // Unpaid bill shows red Due text and manual Mark Rent Received button when expanded
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
-            .performScrollToNode(hasTestTag("bill_rent_status_201"))
-        composeTestRule.onNodeWithTag("bill_rent_status_201")
+            .performScrollToNode(hasTestTag("bill_card_accordion_201"))
+        composeTestRule.onNodeWithTag("bill_rent_status_201", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("Due", substring = true)
 
+        composeTestRule.onNodeWithTag("bill_card_accordion_201").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
             .performScrollToNode(hasTestTag("bill_mark_received_201"))
         composeTestRule.onNodeWithTag("bill_mark_received_201")
@@ -325,12 +327,15 @@ class RentPendingSettlementTest {
             .performClick()
         assertEquals("f_unpaid", collectedFromBills?.id)
 
-        // Paid bill shows Rent Settled pill and no Mark Rent Received button
+        // Paid bill shows Settled pill and no Mark Rent Received button even when expanded
         composeTestRule.onNodeWithTag("bills_whatsapp_list")
-            .performScrollToNode(hasTestTag("bill_rent_status_202"))
-        composeTestRule.onNodeWithTag("bill_rent_status_202")
+            .performScrollToNode(hasTestTag("bill_card_accordion_202"))
+        composeTestRule.onNodeWithTag("bill_rent_status_202", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("Rent Settled", substring = true)
+        composeTestRule.onNodeWithTag("bill_card_accordion_202")
+            .assertTextContains("Settled", substring = true)
+            .performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bill_mark_received_202").assertDoesNotExist()
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Badge
@@ -32,11 +36,14 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
@@ -44,6 +51,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
@@ -79,13 +87,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCode2
@@ -95,6 +106,7 @@ import com.example.data.IndiaElectricityCatalog
 import com.example.data.RentLedgerRepository
 import com.example.data.model.FlatStatus
 import com.example.data.model.FlatUnit
+import com.example.data.model.TenantDocumentCategory
 import com.example.data.model.UnitCategory
 import com.example.ui.RentLedgerDashboardData
 import com.example.ui.TenantFilterTab
@@ -118,6 +130,7 @@ import com.example.ui.components.TenantCurrentBillBox
 import com.example.ui.components.emeraldHeroBrush
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AiAccentIndigo
+import com.example.ui.theme.HeroEmeraldStart
 import com.example.ui.theme.MintFixed
 import com.example.ui.theme.OnMintFixed
 import com.example.ui.theme.OnPeachTertiaryFixed
@@ -146,13 +159,15 @@ fun TenantsScreen(
     onOpenPastTenants: (FlatUnit) -> Unit,
     onOpenStatement: (FlatUnit) -> Unit,
     @Suppress("UNUSED_PARAMETER") onSwitchPropertyClick: () -> Unit,
-    onOpenCommonCurrentModal: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenCommonCurrentModal: () -> Unit = {},
     activeCategory: UnitCategory = UnitCategory.RESIDENTIAL,
     onCategoryChange: (UnitCategory) -> Unit = {},
-    onOpenElectricityBoardPicker: () -> Unit = {},
-    onOpenWhatsAppSettings: (FlatUnit) -> Unit = {},
-    onOpenDiscomSmsSync: () -> Unit = {},
-    discomListenerEnabled: Boolean = false
+    @Suppress("UNUSED_PARAMETER") onOpenElectricityBoardPicker: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppSettings: (FlatUnit) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenDiscomSmsSync: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") discomListenerEnabled: Boolean = false,
+    onOpenDocuments: (FlatUnit) -> Unit = {},
+    onOpenRentalAgreement: (FlatUnit) -> Unit = {}
 ) {
     val activeDiscom = remember(
         data.activeProperty.electricityBoardId,
@@ -162,15 +177,29 @@ fun TenantsScreen(
     ) {
         IndiaElectricityCatalog.resolveForProperty(data.activeProperty)
     }
+    val propertyUnitType = data.activeProperty.propertyUnitTypeEnum
     val residentialFlats = remember(data.flats) {
         data.flats.filter { it.unitCategoryEnum == UnitCategory.RESIDENTIAL }
     }
     val commercialFlats = remember(data.flats) {
         data.flats.filter { it.unitCategoryEnum == UnitCategory.COMMERCIAL }
     }
-    var selectedCategory by remember(activeCategory) { mutableStateOf(activeCategory) }
+    var selectedCategory by remember(data.activeProperty.id, propertyUnitType, activeCategory) {
+        mutableStateOf(propertyUnitType.coerceCategory(activeCategory))
+    }
 
-    val activeCategoryFlats = if (selectedCategory == UnitCategory.COMMERCIAL) commercialFlats else residentialFlats
+    LaunchedEffect(data.activeProperty.id, propertyUnitType) {
+        val coerced = propertyUnitType.coerceCategory(selectedCategory)
+        if (coerced != selectedCategory) {
+            selectedCategory = coerced
+            onCategoryChange(coerced)
+        } else if (coerced != activeCategory) {
+            onCategoryChange(coerced)
+        }
+    }
+
+    val effectiveCategory = propertyUnitType.coerceCategory(selectedCategory)
+    val activeCategoryFlats = if (effectiveCategory == UnitCategory.COMMERCIAL) commercialFlats else residentialFlats
 
     val advanceCount = remember(activeCategoryFlats) {
         activeCategoryFlats.count { it.isRentSettled && it.advanceAmount > 0L }
@@ -189,18 +218,18 @@ fun TenantsScreen(
         filterFlatsList(commercialFlats, searchQuery, activeFilter)
     }
 
-    LaunchedEffect(searchQuery, filteredResidentialFlats.size, filteredCommercialFlats.size) {
-        if (searchQuery.isNotBlank()) {
-            val currentMatches = if (selectedCategory == UnitCategory.COMMERCIAL) {
+    LaunchedEffect(searchQuery, filteredResidentialFlats.size, filteredCommercialFlats.size, propertyUnitType) {
+        if (searchQuery.isNotBlank() && propertyUnitType.includesResidential && propertyUnitType.includesCommercial) {
+            val currentMatches = if (effectiveCategory == UnitCategory.COMMERCIAL) {
                 filteredCommercialFlats.size
             } else {
                 filteredResidentialFlats.size
             }
             if (currentMatches == 0) {
-                if (selectedCategory == UnitCategory.RESIDENTIAL && filteredCommercialFlats.isNotEmpty()) {
+                if (effectiveCategory == UnitCategory.RESIDENTIAL && filteredCommercialFlats.isNotEmpty()) {
                     selectedCategory = UnitCategory.COMMERCIAL
                     onCategoryChange(UnitCategory.COMMERCIAL)
-                } else if (selectedCategory == UnitCategory.COMMERCIAL && filteredResidentialFlats.isNotEmpty()) {
+                } else if (effectiveCategory == UnitCategory.COMMERCIAL && filteredResidentialFlats.isNotEmpty()) {
                     selectedCategory = UnitCategory.RESIDENTIAL
                     onCategoryChange(UnitCategory.RESIDENTIAL)
                 }
@@ -380,26 +409,28 @@ fun TenantsScreen(
                 // Green Gradient Residential & Commercial Category Tabs
                 item(key = "tenant_category_tabs") {
                     TenantCategoryGradientTabs(
-                        selectedCategory = selectedCategory,
+                        selectedCategory = effectiveCategory,
                         residentialCount = residentialFlats.size,
                         commercialCount = commercialFlats.size,
+                        propertyUnitType = propertyUnitType,
                         onSelectCategory = { category ->
-                            selectedCategory = category
-                            onCategoryChange(category)
+                            val allowed = propertyUnitType.coerceCategory(category)
+                            selectedCategory = allowed
+                            onCategoryChange(allowed)
                         }
                     )
                 }
 
                 // Selected Category Summary & Quick Add Strip
                 item(key = "tenant_category_summary") {
-                    val isCommercial = selectedCategory == UnitCategory.COMMERCIAL
+                    val isCommercial = effectiveCategory == UnitCategory.COMMERCIAL
                     TenantCategorySummaryBar(
-                        category = selectedCategory,
+                        category = effectiveCategory,
                         expectedAmount = if (isCommercial) data.commercialExpectedAmount else data.residentialExpectedAmount,
                         collectedAmount = if (isCommercial) data.commercialCollected else data.residentialCollected,
                         pendingAmount = if (isCommercial) data.commercialPending else data.residentialPending,
                         onQuickAddUnit = {
-                            onCategoryChange(selectedCategory)
+                            onCategoryChange(effectiveCategory)
                             onOpenAddFlatModal(null)
                         }
                     )
@@ -408,7 +439,7 @@ fun TenantsScreen(
                 // Displayed Tenants List for the Active Tab
                 item(key = "tenant_category_content") {
                     AnimatedContent(
-                        targetState = selectedCategory,
+                        targetState = effectiveCategory,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "tenant_tab_content"
                     ) { category ->
@@ -431,301 +462,10 @@ fun TenantsScreen(
                             onOpenPastTenants = onOpenPastTenants,
                             onOpenStatement = onOpenStatement,
                             onSyncPortalNow = onSyncPortalNow,
-                            onOpenWhatsAppSettings = onOpenWhatsAppSettings
+                            onOpenWhatsAppSettings = onOpenWhatsAppSettings,
+                            onOpenDocuments = onOpenDocuments,
+                            onOpenRentalAgreement = onOpenRentalAgreement
                         )
-                    }
-                }
-
-                // Bottom Section 1: Common Current Bill Card (Split/Add to Tenant Bills)
-                item(key = "common_current_bill") {
-                    val activeProp = data.activeProperty
-                    val billScope = activeProp.commonBillScopeEnum
-                    val occupiedFlats = remember(data.flats) {
-                        data.flats.filter { it.flatStatusEnum != FlatStatus.VACANT }
-                    }
-                    val scopedFlats = remember(data.flats, billScope) {
-                        RentLedgerRepository.filterFlatsForCommonBillScope(data.flats, billScope)
-                    }
-                    val currentPerFlat = remember(
-                        activeProp.commonCurrentBillTotal,
-                        activeProp.commonCurrentBillSplitEqual,
-                        scopedFlats
-                    ) {
-                        val storedFlatShare = scopedFlats.firstOrNull { it.commonElectricityAmount > 0L }
-                            ?.commonElectricityAmount
-                        when {
-                            storedFlatShare != null -> storedFlatShare
-                            activeProp.commonCurrentBillTotal > 0L -> RentLedgerRepository.computeCommonCurrentPerFlat(
-                                amountInput = activeProp.commonCurrentBillTotal,
-                                occupiedCount = scopedFlats.size,
-                                splitEqually = activeProp.commonCurrentBillSplitEqual
-                            )
-                            else -> 0L
-                        }
-                    }
-                    val activeBuildingTotal = if (activeProp.commonCurrentBillTotal > 0L) {
-                        activeProp.commonCurrentBillTotal
-                    } else {
-                        occupiedFlats.sumOf { it.commonElectricityAmount }
-                    }
-
-                    ElevatedLedgerCard(
-                        accentColor = AiAccentIndigo,
-                        onClick = onOpenCommonCurrentModal,
-                        modifier = Modifier.testTag("common_current_bill_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(SoftLavenderBadge),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ElectricBolt,
-                                            contentDescription = "Common current bill icon",
-                                            tint = OnSoftLavenderBadge
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Common Current Bill",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = when {
-                                                scopedFlats.isEmpty() ->
-                                                    "Add occupied ${billScope.unitWordPlural} to split common current bill"
-                                                currentPerFlat > 0L ->
-                                                    "Total ${formatInr(activeBuildingTotal)} • ${formatInr(currentPerFlat)}/flat in ${scopedFlats.size} ${billScope.label}"
-                                                else ->
-                                                    "USC 111138003* auto-splits to Residential flats only"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(AiAccentIndigo)
-                                        .clickable(onClick = onOpenCommonCurrentModal)
-                                        .testTag("open_common_current_bill_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Bolt,
-                                            contentDescription = "Add common current bill",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = if (currentPerFlat > 0L) "Edit Bill" else "Add to Bill",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MintFixed.copy(alpha = 0.72f)
-                                ) {
-                                    Text(
-                                        text = if (activeProp.commonMeterConsumerNo.isNotBlank()) {
-                                            "Meter: ${activeProp.commonMeterConsumerNo}"
-                                        } else {
-                                            "Manual Split"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = OnMintFixed,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (currentPerFlat > 0L) MintFixed else SoftLavenderBadge
-                                ) {
-                                    Text(
-                                        text = if (currentPerFlat > 0L) {
-                                            "Per Flat: ${formatInr(currentPerFlat)}"
-                                        } else {
-                                            "Per Flat: ₹0 (Not Added)"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (currentPerFlat > 0L) OnMintFixed else OnSoftLavenderBadge,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                ) {
-                                    Text(
-                                        text = if (activeProp.commonCurrentBillSplitEqual) {
-                                            "Equal Split • ${billScope.label} (${scopedFlats.size})"
-                                        } else {
-                                            "Fixed • ${billScope.label}"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom Section 2: Local State Electricity Tariff Board Card (Manual meter calculation)
-                item(key = "manual_tariff_board") {
-                    ElevatedLedgerCard(accentColor = MaterialTheme.colorScheme.primary) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(SoftMintBadge),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ElectricBolt,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${activeDiscom.shortName} Manual Tariff Board",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${activeDiscom.stateName} • Manual Meter Readings • ${data.occupiedCount} Units",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MintFixed,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenElectricityBoardPicker)
-                                        .testTag("change_electricity_board_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Public,
-                                            contentDescription = "Change State or Board",
-                                            tint = OnMintFixed,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "${activeDiscom.stateName} • Change Board",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = OnMintFixed
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (discomListenerEnabled) MaterialTheme.colorScheme.primary else SoftMintBadge,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenDiscomSmsSync)
-                                        .testTag("tenants_open_discom_sms_sync_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ElectricBolt,
-                                            contentDescription = "Auto-fetch TGSPDCL Messages",
-                                            tint = if (discomListenerEnabled) Color.White else OnMintFixed,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = if (discomListenerEnabled) "Messages • LIVE" else "Fetch Messages",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (discomListenerEnabled) Color.White else OnMintFixed
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                ) {
-                                    Text(
-                                        text = "Alert: >${data.activeProperty.unitAlertThreshold} Units (${if (data.activeProperty.slabAlertEnabled) "Active" else "Muted"})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -771,7 +511,9 @@ private fun TenantAccordionBody(
     onOpenPastTenants: (FlatUnit) -> Unit,
     onOpenStatement: (FlatUnit) -> Unit,
     onSyncPortalNow: () -> Unit,
-    onOpenWhatsAppSettings: (FlatUnit) -> Unit
+    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppSettings: (FlatUnit) -> Unit,
+    onOpenDocuments: (FlatUnit) -> Unit,
+    onOpenRentalAgreement: (FlatUnit) -> Unit = {}
 ) {
     val isCommercial = category == UnitCategory.COMMERCIAL
     val accentColor = if (isCommercial) AiAccentIndigo else MaterialTheme.colorScheme.primary
@@ -821,7 +563,7 @@ private fun TenantAccordionBody(
                         .testTag("add_new_flat_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
+                        containerColor = HeroEmeraldStart,
                         contentColor = Color.White
                     )
                 ) {
@@ -890,7 +632,9 @@ private fun TenantAccordionBody(
                             onViewStatement = { onOpenStatement(flat) },
                             onSyncSingleFlat = onSyncPortalNow,
                             onViewPortalBreakdown = { onOpenTsspdclModal(flat) },
-                            onOpenWhatsAppSettings = { onOpenWhatsAppSettings(flat) }
+                            onOpenWhatsAppSettings = { onOpenWhatsAppSettings(flat) },
+                            onOpenDocuments = { onOpenDocuments(flat) },
+                            onOpenRentalAgreement = { onOpenRentalAgreement(flat) }
                         )
                         else -> ActivePaidOrAdvanceCard(
                             flat = flat,
@@ -901,7 +645,9 @@ private fun TenantAccordionBody(
                             onEditFlat = { onOpenEditFlat(flat) },
                             onOpenMeter = { onOpenTsspdclModal(flat) },
                             onViewStatement = { onOpenStatement(flat) },
-                            onOpenWhatsAppSettings = { onOpenWhatsAppSettings(flat) }
+                            onOpenWhatsAppSettings = { onOpenWhatsAppSettings(flat) },
+                            onOpenDocuments = { onOpenDocuments(flat) },
+                            onOpenRentalAgreement = { onOpenRentalAgreement(flat) }
                         )
                     }
                 }
@@ -915,7 +661,7 @@ private fun TenantAccordionBody(
                     .testTag("add_new_flat_button"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = accentColor,
+                    containerColor = HeroEmeraldStart,
                     contentColor = Color.White
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
@@ -988,7 +734,9 @@ private fun ActivePaidOrAdvanceCard(
     onEditFlat: () -> Unit,
     onOpenMeter: () -> Unit,
     onViewStatement: () -> Unit,
-    onOpenWhatsAppSettings: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppSettings: () -> Unit = {},
+    onOpenDocuments: () -> Unit = {},
+    onOpenRentalAgreement: () -> Unit = {}
 ) {
     var expanded by remember(flat.id) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -1007,212 +755,140 @@ private fun ActivePaidOrAdvanceCard(
 
     ElevatedLedgerCard(accentColor = MaterialTheme.colorScheme.primary) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Accordion Header (click anywhere to expand/collapse details)
-            Column(
+            // Accordion Header (click anywhere to expand/collapse tenant info)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("tenant_card_accordion_${flat.flatNumber}"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(SoftMintBadge),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = flat.flatNumber,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = flat.tenantName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Verified,
-                                    contentDescription = "Verified",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Text(
-                                text = "Rent: ${formatInr(flat.monthlyRent)}/mo • ${flat.unitSubtitle}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box {
-                            IconButton(
-                                onClick = { showMenu = true },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("tenant_menu_${flat.flatNumber}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Manage, vacate, or delete tenant",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit ${flat.unitCategoryEnum.unitPrefix} & Rent") },
-                                    onClick = { showMenu = false; onEditFlat() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Edit Meter Reading") },
-                                    onClick = { showMenu = false; onOpenMeter() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("View Statement") },
-                                    onClick = { showMenu = false; onViewStatement() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("WhatsApp Settings") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onOpenWhatsAppSettings() },
-                                    modifier = Modifier.testTag("menu_whatsapp_settings_${flat.flatNumber}")
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("Vacate Tenant", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonRemove,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onVacateClick() },
-                                    modifier = Modifier.testTag("menu_vacate_flat_${flat.flatNumber}")
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Delete ${flat.unitCategoryEnum.unitPrefix}", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onDeleteFlat() },
-                                    modifier = Modifier.testTag("menu_delete_flat_${flat.flatNumber}")
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (expanded) SoftMintBadge else MaterialTheme.colorScheme.surfaceContainerLow
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = if (expanded) "Collapse tenant details" else "Expand tenant details",
-                                tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .rotate(chevronRotation)
-                            )
-                        }
-                    }
-                }
-
-                // Compact Status Strip visible while collapsed & expanded
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MintFixed,
+                    Box(
                         modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("rent_status_badge_${flat.flatNumber}")
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SoftMintBadge),
+                        contentAlignment = Alignment.Center
                     ) {
-                        val badgeText = if (flat.advanceAmount > 0L) {
-                            "Advance ${formatInr(flat.advanceAmount)}"
-                        } else {
-                            "Rent Settled"
-                        }
+                        Text(
+                            text = flat.flatNumber,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = OnMintFixed,
-                                modifier = Modifier.size(13.dp)
-                            )
                             Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = OnMintFixed
+                                text = flat.tenantName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = "Verified",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        val unitInfoSubtitle = if (flat.unitSubtitle.isNotBlank()) {
+                            "Rent: ${formatInr(flat.monthlyRent)}/mo • ${flat.unitSubtitle}"
+                        } else {
+                            "Rent: ${formatInr(flat.monthlyRent)}/mo"
+                        }
+                        Text(
+                            text = unitInfoSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("tenant_menu_${flat.flatNumber}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Manage, vacate, or delete tenant",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Vacate Tenant", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonRemove,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { showMenu = false; onVacateClick() },
+                                modifier = Modifier.testTag("menu_vacate_flat_${flat.flatNumber}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete ${flat.unitCategoryEnum.unitPrefix}", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { showMenu = false; onDeleteFlat() },
+                                modifier = Modifier.testTag("menu_delete_flat_${flat.flatNumber}")
                             )
                         }
                     }
 
-                    Text(
-                        text = flat.nextDueLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (expanded) SoftMintBadge else MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (expanded) "Collapse tenant details" else "Expand tenant details",
+                            tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
                 }
             }
 
-            // Expandable Tenant Details Body
+            // Expandable Tenant Info Body (Pure tenant information only)
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically(
@@ -1239,83 +915,7 @@ private fun ActivePaidOrAdvanceCard(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (flat.depositHeld > 0L) Icons.Rounded.Security else Icons.Rounded.CalendarMonth,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Text(
-                                    text = if (flat.depositHeld > 0L) {
-                                        "Deposit Held: ${formatInr(flat.depositHeld)}"
-                                    } else {
-                                        flat.dueLabel
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable(onClick = onVacateClick)
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PersonRemove,
-                                        contentDescription = "Vacate",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        text = "Vacate",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                                TextButton(
-                                    onClick = onViewStatement,
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                ) {
-                                    Text(
-                                        text = "Statement",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    TenantInfoDetailsSummaryBox(flat = flat)
 
                     if (showMeterPanel) {
                         TenantCurrentBillBox(
@@ -1360,7 +960,20 @@ private fun ActivePaidOrAdvanceCard(
                         }
                     }
 
-                    TenantKycAndUpiBadgesRow(flat = flat, onClick = onViewStatement)
+                    TenantKycAndUpiBadgesRow(
+                        flat = flat,
+                        onClick = onViewStatement,
+                        onOpenDocuments = onOpenDocuments
+                    )
+
+                    // Direct Icon Action Bar at the bottom of Tenant Details
+                    TenantQuickActionIconsBar(
+                        flat = flat,
+                        onOpenRentalAgreement = onOpenRentalAgreement,
+                        onOpenDocuments = onOpenDocuments,
+                        onViewStatement = onViewStatement,
+                        onEditFlat = onEditFlat
+                    )
                 }
             }
         }
@@ -1379,7 +992,9 @@ private fun PendingFlatCard(
     onViewStatement: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSyncSingleFlat: () -> Unit,
     onViewPortalBreakdown: () -> Unit,
-    onOpenWhatsAppSettings: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onOpenWhatsAppSettings: () -> Unit = {},
+    onOpenDocuments: () -> Unit = {},
+    onOpenRentalAgreement: () -> Unit = {}
 ) {
     var expanded by remember(flat.id) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -1396,257 +1011,200 @@ private fun PendingFlatCard(
         flat.electricityBillAmount > 0L ||
         flat.electricityBillDueDate.isNotBlank() ||
         flat.electricityBillPaid
-    val dueAmount = flat.effectivePendingAmount
 
     ElevatedLedgerCard(
-        accentColor = MaterialTheme.colorScheme.error
+        accentColor = MaterialTheme.colorScheme.primary
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Accordion Header (click anywhere to expand/collapse details)
-            Column(
+            // Accordion Header (click anywhere to expand/collapse tenant info)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("tenant_card_accordion_${flat.flatNumber}"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SoftMintBadge),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(PeachTertiaryFixed),
-                            contentAlignment = Alignment.Center
+                        Text(
+                            text = flat.flatNumber,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = flat.flatNumber,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = OnPeachTertiaryFixed,
-                                maxLines = 1
+                                text = flat.tenantName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = flat.tenantName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (isOverThreshold) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.errorContainer
+                            if (isOverThreshold) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Warning,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = ">${thresholdUnits}U",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = ">${thresholdUnits}U",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
                                     }
-                                } else if (flat.idVerified) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer
+                                }
+                            } else if (flat.idVerified) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Badge,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = "ID Ok",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Badge,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "ID Ok",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
                                     }
                                 }
                             }
-                            val cleanDueNote = flat.dueLabel
-                                .takeIf { it.isNotBlank() && !it.contains("Active", ignoreCase = true) }
-                                ?: "Awaiting rent payment"
-                            Text(
-                                text = "Rent: ${formatInr(flat.monthlyRent)}/mo • $cleanDueNote",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box {
-                            IconButton(
-                                onClick = { showMenu = true },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("tenant_menu_${flat.flatNumber}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Vacate, settle, or delete tenant",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit ${flat.unitCategoryEnum.unitPrefix} & Dues") },
-                                    onClick = { showMenu = false; onEditFlat() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Edit Meter Reading") },
-                                    onClick = { showMenu = false; onViewPortalBreakdown() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("View Statement") },
-                                    onClick = { showMenu = false; onViewStatement() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("WhatsApp Settings") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onOpenWhatsAppSettings() },
-                                    modifier = Modifier.testTag("menu_whatsapp_settings_${flat.flatNumber}")
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("Vacate Tenant", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonRemove,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onVacateClick() },
-                                    modifier = Modifier.testTag("menu_vacate_flat_${flat.flatNumber}")
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Delete ${flat.unitCategoryEnum.unitPrefix}", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = { showMenu = false; onDeleteFlat() },
-                                    modifier = Modifier.testTag("menu_delete_flat_${flat.flatNumber}")
-                                )
-                            }
+                        val unitInfoSubtitle = if (flat.unitSubtitle.isNotBlank()) {
+                            "Rent: ${formatInr(flat.monthlyRent)}/mo • ${flat.unitSubtitle}"
+                        } else {
+                            "Rent: ${formatInr(flat.monthlyRent)}/mo"
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (expanded) PeachTertiaryFixed else MaterialTheme.colorScheme.surfaceContainerLow
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = if (expanded) "Collapse tenant details" else "Expand tenant details",
-                                tint = if (expanded) OnPeachTertiaryFixed else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .rotate(chevronRotation)
-                            )
-                        }
+                        Text(
+                            text = unitInfoSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                // Compact Due Status Strip visible while collapsed & expanded
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = PeachTertiaryFixed,
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("rent_status_badge_${flat.flatNumber}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("tenant_menu_${flat.flatNumber}")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                tint = OnPeachTertiaryFixed,
-                                modifier = Modifier.size(13.dp)
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Manage, vacate, or delete tenant",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(19.dp)
                             )
-                            Text(
-                                text = if (dueAmount > 0L) "Due ${formatInr(dueAmount)}" else "Due",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = OnPeachTertiaryFixed
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Mark Rent Received") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Payments,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { showMenu = false; onCollectClick() },
+                                modifier = Modifier.testTag("collect_rent_${flat.flatNumber}")
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Vacate Tenant", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonRemove,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { showMenu = false; onVacateClick() },
+                                modifier = Modifier.testTag("menu_vacate_flat_${flat.flatNumber}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete ${flat.unitCategoryEnum.unitPrefix}", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { showMenu = false; onDeleteFlat() },
+                                modifier = Modifier.testTag("menu_delete_flat_${flat.flatNumber}")
                             )
                         }
                     }
 
-                    Text(
-                        text = flat.nextDueLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (expanded) SoftMintBadge else MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (expanded) "Collapse tenant details" else "Expand tenant details",
+                            tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
                 }
             }
 
-            // Expandable Tenant Details Body
+            // Expandable Tenant Info Body (Pure tenant information only)
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically(
@@ -1672,6 +1230,8 @@ private fun PendingFlatCard(
                         thickness = 1.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                     )
+
+                    TenantInfoDetailsSummaryBox(flat = flat)
 
                     if (showMeterPanel) {
                         TenantCurrentBillBox(
@@ -1702,13 +1262,13 @@ private fun PendingFlatCard(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "Common Current Added: ${formatInr(flat.effectiveCommonElectricityForBill)}",
+                                        text = "Common Current: ${formatInr(flat.effectiveCommonElectricityForBill)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                                 Text(
-                                    text = "Total Bill ${formatInr(flat.totalPayableBill)}",
+                                    text = "Cycle Bill ${formatInr(flat.totalPayableBill)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AiAccentIndigo
                                 )
@@ -1716,30 +1276,143 @@ private fun PendingFlatCard(
                         }
                     }
 
-                    TenantKycAndUpiBadgesRow(flat = flat, onClick = onViewStatement)
+                    TenantKycAndUpiBadgesRow(
+                        flat = flat,
+                        onClick = onViewStatement,
+                        onOpenDocuments = onOpenDocuments
+                    )
 
-                    Button(
-                        onClick = onCollectClick,
+                    // Direct Icon Action Bar at the bottom of Tenant Details
+                    TenantQuickActionIconsBar(
+                        flat = flat,
+                        onOpenRentalAgreement = onOpenRentalAgreement,
+                        onOpenDocuments = onOpenDocuments,
+                        onViewStatement = onViewStatement,
+                        onEditFlat = onEditFlat
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TenantInfoDetailsSummaryBox(
+    flat: FlatUnit
+) {
+    val phoneDisplay = flat.effectiveWhatsAppNumberRaw.ifBlank { "Not added" }
+    val scheduleDisplay = flat.nextDueLabel.ifBlank { "Monthly cycle" }
+    val depositDisplay = if (flat.depositHeld > 0L) formatInr(flat.depositHeld) else "None"
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Phone",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = phoneDisplay,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "Rent Schedule",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = scheduleDisplay,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Deposit Held: $depositDisplay",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (flat.advanceAmount > 0L) {
+                    Text(
+                        text = "Advance: ${formatInr(flat.advanceAmount)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            if (flat.nextMonthRentIncrease > 0L) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tenant_rent_increase_badge_${flat.flatNumber}")
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("collect_rent_${flat.flatNumber}"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = if (dueAmount in 1L..500L) Icons.Rounded.DoneAll else Icons.Rounded.Payments,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                            contentDescription = "Scheduled rent increase",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        val effLabel = flat.rentIncreaseEffectiveMonth.ifBlank { "Next Month" }
                         Text(
-                            text = if (dueAmount in 1L..500L) "Clear ${formatInr(dueAmount)}" else "Mark Rent Received",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
+                            text = "Rent Hike +${formatInr(flat.nextMonthRentIncrease)} → ${formatInr(flat.scheduledNextMonthRent)}/mo (Auto from $effLabel)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1750,15 +1423,168 @@ private fun PendingFlatCard(
 }
 
 @Composable
+private fun TenantQuickActionIconsBar(
+    flat: FlatUnit,
+    onOpenRentalAgreement: () -> Unit,
+    onOpenDocuments: () -> Unit,
+    onViewStatement: () -> Unit,
+    onEditFlat: () -> Unit
+) {
+    val docsCount = remember(flat.tenantDocuments, flat.aadhaarDocName) {
+        flat.resolvedDocuments.size
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("tenant_quick_actions_row_${flat.flatNumber}"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TenantActionIconTile(
+                icon = Icons.Rounded.Description,
+                label = "Agreement",
+                contentDescription = "Open rental agreement for ${flat.tenantName}",
+                iconBg = SoftLavenderBadge,
+                iconTint = OnSoftLavenderBadge,
+                onClick = onOpenRentalAgreement,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_icon_agreement_${flat.flatNumber}")
+            )
+            TenantActionIconTile(
+                icon = Icons.Rounded.FolderShared,
+                label = "Documents",
+                contentDescription = "Open documents and photos for ${flat.tenantName}",
+                iconBg = SoftMintBadge,
+                iconTint = HeroEmeraldStart,
+                badgeCount = docsCount,
+                onClick = onOpenDocuments,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_icon_documents_${flat.flatNumber}")
+            )
+            TenantActionIconTile(
+                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                label = "Statement",
+                contentDescription = "View statement for ${flat.tenantName}",
+                iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = onViewStatement,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_icon_statement_${flat.flatNumber}")
+            )
+            TenantActionIconTile(
+                icon = Icons.Rounded.Edit,
+                label = "Edit ${flat.unitCategoryEnum.unitPrefix}",
+                contentDescription = "Edit ${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}",
+                iconBg = SoftSlateBadge,
+                iconTint = OnSoftSlateBadge,
+                onClick = onEditFlat,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tenant_icon_edit_${flat.flatNumber}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun TenantActionIconTile(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    iconBg: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
+            .heightIn(min = 58.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(iconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = contentDescription,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (badgeCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = HeroEmeraldStart,
+                        modifier = Modifier.size(16.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
 private fun TenantKycAndUpiBadgesRow(
     flat: FlatUnit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenDocuments: () -> Unit = onClick
 ) {
     val hasSenderName = flat.paymentSenderName.isNotBlank()
     val hasUpi = flat.tenantUpiId.isNotBlank()
     val hasAadhaar = flat.aadhaarNumber.isNotBlank() || flat.aadhaarDocName.isNotBlank()
-    val hasAgreement = flat.rentalAgreementName.isNotBlank()
-    if (!hasSenderName && !hasUpi && !hasAadhaar && !hasAgreement) return
+    if (!hasSenderName && !hasUpi && !hasAadhaar) return
 
     Row(
         modifier = Modifier
@@ -1831,7 +1657,7 @@ private fun TenantKycAndUpiBadgesRow(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(onClick = onClick)
+                    .clickable(onClick = onOpenDocuments)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1848,33 +1674,6 @@ private fun TenantKycAndUpiBadgesRow(
                         text = "Aadhaar KYC",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-        }
-        if (hasAgreement) {
-            Surface(
-                shape = CircleShape,
-                color = SoftLavenderBadge,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onClick)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = null,
-                        tint = OnSoftLavenderBadge,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Agreement PDF",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnSoftLavenderBadge
                     )
                 }
             }

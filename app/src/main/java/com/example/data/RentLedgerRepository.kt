@@ -18,22 +18,28 @@ import com.example.data.model.MaintenanceStatus
 import com.example.data.model.MonthlyBillRecord
 import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
+import com.example.data.model.PropertyUnitType
+import com.example.data.model.TenantDocumentCategory
+import com.example.data.model.TenantDocumentItem
 import com.example.data.model.UnitCategory
 import com.example.data.model.UserAccountProfile
 import com.example.data.model.WhatsAppAutomationConfig
 import com.example.data.model.WhatsAppBillingFormatter
 import com.example.data.model.WhatsAppMessageLog
 import com.example.data.model.currentCycleMonthLabel
+import com.example.notifications.AutoCycleBillScheduler
 import com.example.notifications.DiscomMessageType
 import com.example.notifications.PendingDiscomSmsEvent
 import com.example.notifications.RentDueCalculator
 import com.example.util.RentBillPdfGenerator
+import com.google.firebase.Firebase
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.Firebase
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -44,14 +50,32 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
 
+data class AuthTokenCheckResult(
+    val ok: Boolean,
+    val errorMessage: String? = null
+)
+
+data class SyncDiagnosticReport(
+    val summaryText: String,
+    val appCheckFailed: Boolean = false,
+    val authTokenFailed: Boolean = false
+)
+
+class TaggedLedgerStreamException(
+    val collectionName: String,
+    cause: Throwable
+) : RuntimeException("Ledger stream failed on $collectionName", cause)
+
 class RentLedgerRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val databaseIdLabel: String = ""
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        databaseIdLabel = context.applicationContext.getString(R.string.firestore_database_id)
     )
 
     private fun requireUserId(expectedUserId: String): String {
@@ -59,6 +83,130 @@ class RentLedgerRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
         check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user access." }
         return uid
+    }
+
+    fun isCurrentUserActive(expectedUserId: String): Boolean =
+        runCatching { auth.currentUser?.uid == expectedUserId }.getOrDefault(false)
+
+    suspend fun ensureFreshAuthToken(
+        expectedUserId: String,
+        forceRefresh: Boolean = false
+    ): AuthTokenCheckResult {
+        val user = auth.currentUser
+            ?: return AuthTokenCheckResult(ok = false, errorMessage = "No active FirebaseAuth user")
+        if (user.uid != expectedUserId) {
+            return AuthTokenCheckResult(ok = false, errorMessage = "Signed-in UID changed")
+        }
+        return try {
+            user.getIdToken(forceRefresh).await()
+            AuthTokenCheckResult(ok = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "users/$expectedUserId/authToken")
+            val codePrefix = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "[$it] " }
+                .orEmpty()
+            AuthTokenCheckResult(
+                ok = false,
+                errorMessage = "$codePrefix${e.localizedMessage ?: e.javaClass.simpleName}"
+            )
+        }
+    }
+
+    suspend fun refreshFirestoreAuthConnection(expectedUserId: String): AuthTokenCheckResult {
+        val tokenCheck = ensureFreshAuthToken(expectedUserId = expectedUserId, forceRefresh = true)
+        if (!tokenCheck.ok) return tokenCheck
+        try {
+            db.disableNetwork().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort channel reset
+        }
+        try {
+            db.enableNetwork().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort channel reset
+        }
+        return tokenCheck
+    }
+
+    suspend fun buildSyncDiagnosticReport(
+        expectedUserId: String,
+        failedCollection: String,
+        error: Throwable
+    ): SyncDiagnosticReport {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        val currentUser = runCatching { auth.currentUser }.getOrNull()
+        val projectId = runCatching { db.app.options.projectId }.getOrNull().orEmpty().ifBlank { "unknown" }
+        val dbLabel = databaseIdLabel.ifBlank { "(configured)" }
+
+        var authTokenStatus = "NOT_SIGNED_IN"
+        var authTokenFailed = currentUser == null || currentUser.uid != expectedUserId
+        if (currentUser != null) {
+            try {
+                val tokenResult = currentUser.getIdToken(true).await()
+                val provider = tokenResult.signInProvider ?: "unknown"
+                authTokenStatus = "OK (provider=$provider)"
+                authTokenFailed = currentUser.uid != expectedUserId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errCode = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "$it / " }
+                    .orEmpty()
+                authTokenStatus = "FAILED ($errCode${e.javaClass.simpleName}: ${(e.localizedMessage ?: "error").take(140)})"
+                authTokenFailed = true
+            }
+        }
+
+        var appCheckStatus = "UNAVAILABLE"
+        var appCheckFailed = false
+        try {
+            val token = FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+            appCheckStatus = if (token.token.isNotBlank()) "OK" else "EMPTY_TOKEN"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            appCheckStatus = "FAILED (${(e.localizedMessage ?: e.javaClass.simpleName).take(120)})"
+            appCheckFailed = true
+        }
+
+        val uidMatch = if (currentUser?.uid == expectedUserId) "MATCH" else "MISMATCH"
+        val activeUidPrefix = currentUser?.uid?.take(8) ?: "none"
+        val expectedUidPrefix = expectedUserId.take(8)
+        val providers = currentUser?.providerData
+            ?.mapNotNull { it.providerId?.takeIf { id -> id != "firebase" } }
+            ?.distinct()
+            ?.joinToString(",")
+            .orEmpty()
+            .ifBlank { "none" }
+        val rawCode = firestoreError?.code?.name ?: error.javaClass.simpleName
+        val rawMsg = (firestoreError?.message ?: error.message ?: "unknown").take(180)
+        val buildType = if (com.example.BuildConfig.DEBUG) "DEBUG" else "RELEASE"
+
+        val text = buildString {
+            appendLine("Code: $rawCode ($buildType)")
+            appendLine("Detail: $rawMsg")
+            appendLine("Path: users/$expectedUidPrefix…/$failedCollection")
+            appendLine("Project: $projectId")
+            appendLine("DB: $dbLabel")
+            appendLine("Account: ${currentUser?.email ?: "(none)"} (UID $uidMatch active=$activeUidPrefix expected=$expectedUidPrefix providers=$providers)")
+            appendLine("Auth Token: $authTokenStatus")
+            append("App Check: $appCheckStatus")
+        }
+        return SyncDiagnosticReport(
+            summaryText = text,
+            appCheckFailed = appCheckFailed,
+            authTokenFailed = authTokenFailed
+        )
     }
 
     fun observeUserProfile(userId: String): Flow<UserAccountProfile?> =
@@ -523,6 +671,7 @@ class RentLedgerRepository(
                     "avatarKey" to "",
                     "aadhaarNumber" to "",
                     "aadhaarDocName" to "",
+                    "tenantDocuments" to emptyList<String>(),
                     "rentalAgreementName" to "",
                     "tenantUpiId" to "",
                     "paymentSenderName" to "",
@@ -605,7 +754,9 @@ class RentLedgerRepository(
         whatsappNotificationsEnabled: Boolean = false,
         whatsappSendBills: Boolean = true,
         whatsappSendReminders: Boolean = true,
-        whatsappSendReceipts: Boolean = true
+        whatsappSendReceipts: Boolean = true,
+        nextMonthRentIncrease: Long = 0L,
+        rentIncreaseEffectiveMonth: String = ""
     ): Result<Unit> {
         val docPath = "users/$userId/flats/${existingFlatId ?: "new"}"
         return try {
@@ -620,6 +771,12 @@ class RentLedgerRepository(
             val normalizedDueDay = rentDueDay.coerceIn(1, 31)
             val formattedNextDue = RentDueCalculator.formatDueLabelForDay(normalizedDueDay).take(60)
             val isVacant = tenantName.isBlank()
+            val safeRentIncrease = if (isVacant) 0L else nextMonthRentIncrease.coerceIn(0L, 10_000_000L)
+            val safeRentIncreaseMonth = if (safeRentIncrease > 0L) {
+                rentIncreaseEffectiveMonth.trim().take(30)
+            } else {
+                ""
+            }
             val boardLabel = "${discom.shortName} • ${discom.stateName}".take(80)
             val safeAadhaar = if (isVacant) "" else aadhaarNumber.trim().take(20)
             val safeAadhaarDoc = if (isVacant) "" else aadhaarDocName.trim().take(120)
@@ -695,6 +852,8 @@ class RentLedgerRepository(
                     "whatsappSendBills" to whatsappSendBills,
                     "whatsappSendReminders" to whatsappSendReminders,
                     "whatsappSendReceipts" to whatsappSendReceipts,
+                    "nextMonthRentIncrease" to safeRentIncrease,
+                    "rentIncreaseEffectiveMonth" to safeRentIncreaseMonth,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (prevMeterReading != null && currMeterReading != null) {
@@ -790,16 +949,68 @@ class RentLedgerRepository(
                         "whatsappSendBills" to whatsappSendBills,
                         "whatsappSendReminders" to whatsappSendReminders,
                         "whatsappSendReceipts" to whatsappSendReceipts,
+                        "nextMonthRentIncrease" to safeRentIncrease,
+                        "rentIncreaseEffectiveMonth" to safeRentIncreaseMonth,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            }
+            if (safeRentIncrease > 0L) {
+                runCatching {
+                    db.collection("users").document(uid)
+                        .collection("properties").document(propertyId)
+                        .update(
+                            mapOf(
+                                "autoDispatchEnabled" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTenantDocuments(
+        userId: String,
+        flat: FlatUnit,
+        documents: List<TenantDocumentItem>,
+        updatedAadhaarDocName: String
+    ): Result<Unit> {
+        val docPath = "users/$userId/flats/${flat.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(flat.id.isNotBlank()) { "Flat ID cannot be blank" }
+            val serialized = documents.take(25).map { it.serialize() }
+            val safeAadhaarDoc = updatedAadhaarDocName.trim().take(120)
+            val verified = flat.idVerified ||
+                safeAadhaarDoc.isNotBlank() ||
+                documents.any {
+                    it.category == TenantDocumentCategory.AADHAAR ||
+                        it.category == TenantDocumentCategory.ID_PROOF
+                }
+            db.collection("users").document(uid)
+                .collection("flats").document(flat.id)
+                .update(
+                    mapOf(
+                        "tenantDocuments" to serialized,
+                        "aadhaarDocName" to safeAadhaarDoc,
+                        "idVerified" to verified,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -1794,7 +2005,15 @@ class RentLedgerRepository(
 
             var count = 0
             occupiedFlats.filter { it.flatStatusEnum != FlatStatus.VACANT }.forEach { flat ->
-                val cycleCharge = flat.monthlyRent + flat.effectiveCommonElectricityForBill + flat.waterBillAmount
+                val applyRentIncrease = flat.nextMonthRentIncrease > 0L &&
+                    AutoCycleBillScheduler.isCycleAtOrAfter(safeCycleMonth, flat.rentIncreaseEffectiveMonth)
+                val appliedIncrease = if (applyRentIncrease) {
+                    flat.nextMonthRentIncrease.coerceIn(0L, 10_000_000L)
+                } else {
+                    0L
+                }
+                val effectiveMonthlyRent = (flat.monthlyRent + appliedIncrease).coerceIn(0L, 10_000_000L)
+                val cycleCharge = effectiveMonthlyRent + flat.effectiveCommonElectricityForBill + flat.waterBillAmount
                 val adjustedFromAdvance = (cycleCharge - flat.advanceAmount).coerceAtLeast(0L)
                 val remainingAdvance = (flat.advanceAmount - cycleCharge).coerceIn(0L, 10_000_000L)
                 val newPending = (flat.pendingAmount + adjustedFromAdvance).coerceIn(0L, 10_000_000L)
@@ -1804,22 +2023,30 @@ class RentLedgerRepository(
                     else -> FlatStatus.PAID.name
                 }
                 val dueDay = RentDueCalculator.parseRentDueDay(flat.nextDueLabel)
+                val billDetail = if (applyRentIncrease) {
+                    "Generated for $safeCycleMonth (+₹$appliedIncrease rent applied)"
+                } else {
+                    "Generated for $safeCycleMonth"
+                }
                 val flatRef = db.collection("users").document(uid).collection("flats").document(flat.id)
-                batch.update(
-                    flatRef,
-                    mapOf(
-                        "status" to newStatus,
-                        "pendingAmount" to newPending,
-                        "advanceAmount" to remainingAdvance,
-                        "dueLabel" to (if (newPending > 0L) "$safeCycleMonth Bill Due" else "Covered by Advance").take(80),
-                        "nextDueLabel" to RentDueCalculator.formatDueLabelForDay(dueDay).take(60),
-                        "billDispatchStatus" to BillDispatchStatus.PENDING_SEND.name,
-                        "billStatusDetail" to "Generated for $safeCycleMonth".take(120),
-                        "electricityBillPaid" to false,
-                        "electricityPaymentDetail" to "",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val flatUpdates = mutableMapOf<String, Any>(
+                    "monthlyRent" to effectiveMonthlyRent,
+                    "status" to newStatus,
+                    "pendingAmount" to newPending,
+                    "advanceAmount" to remainingAdvance,
+                    "dueLabel" to (if (newPending > 0L) "$safeCycleMonth Bill Due" else "Covered by Advance").take(80),
+                    "nextDueLabel" to RentDueCalculator.formatDueLabelForDay(dueDay).take(60),
+                    "billDispatchStatus" to BillDispatchStatus.PENDING_SEND.name,
+                    "billStatusDetail" to billDetail.take(120),
+                    "electricityBillPaid" to false,
+                    "electricityPaymentDetail" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (applyRentIncrease) {
+                    flatUpdates["nextMonthRentIncrease"] = 0L
+                    flatUpdates["rentIncreaseEffectiveMonth"] = ""
+                }
+                batch.update(flatRef, flatUpdates)
                 count++
             }
             batch.commit().await()
@@ -1879,25 +2106,28 @@ class RentLedgerRepository(
         monthlyBudget: Long,
         rentTarget: Long,
         unitAlertThreshold: Long,
-        upiId: String
+        upiId: String,
+        propertyUnitType: PropertyUnitType? = null
     ): Result<Unit> {
         val docPath = "users/$userId/properties/$propertyId"
         return try {
             val uid = requireUserId(userId)
             require(propertyId.isNotBlank() && name.isNotBlank()) { "Property name required" }
+            val updates = buildMap<String, Any> {
+                put("name", name.trim().take(80))
+                put("subTitle", subTitle.trim().ifBlank { name.trim() }.take(80))
+                put("address", address.trim().take(120))
+                put("monthlyBudget", monthlyBudget.coerceIn(0L, 100_000_000L))
+                put("rentTarget", rentTarget.coerceIn(0L, 100_000_000L))
+                put("unitAlertThreshold", unitAlertThreshold.coerceIn(1L, 10000L))
+                put("upiId", upiId.trim().take(80))
+                if (propertyUnitType != null) {
+                    put("propertyUnitType", propertyUnitType.name)
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             db.collection("users").document(uid).collection("properties").document(propertyId)
-                .update(
-                    mapOf(
-                        "name" to name.trim().take(80),
-                        "subTitle" to subTitle.trim().ifBlank { name.trim() }.take(80),
-                        "address" to address.trim().take(120),
-                        "monthlyBudget" to monthlyBudget.coerceIn(0L, 100_000_000L),
-                        "rentTarget" to rentTarget.coerceIn(0L, 100_000_000L),
-                        "unitAlertThreshold" to unitAlertThreshold.coerceIn(1L, 10000L),
-                        "upiId" to upiId.trim().take(80),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                .update(updates)
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1915,7 +2145,8 @@ class RentLedgerRepository(
         address: String,
         monthlyBudget: Long,
         rentTarget: Long,
-        upiId: String = ""
+        upiId: String = "",
+        propertyUnitType: PropertyUnitType = PropertyUnitType.BOTH
     ): Result<String> {
         val docPath = "users/$userId/properties"
         return try {
@@ -1951,6 +2182,7 @@ class RentLedgerRepository(
                     "commonMeterConsumerNo" to "",
                     "autoDispatchDay" to 1L,
                     "autoDispatchMonth" to nowMonth,
+                    "propertyUnitType" to propertyUnitType.name,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1960,6 +2192,95 @@ class RentLedgerRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Persists a brand-new user's first property during onboarding.
+     * Updates the auto-bootstrapped `prop_default` document in place when present so no
+     * placeholder "My Property" remains, or creates `prop_default` directly if bootstrap
+     * has not yet completed.
+     */
+    suspend fun saveInitialProperty(
+        userId: String,
+        name: String,
+        subTitle: String,
+        address: String,
+        monthlyBudget: Long,
+        rentTarget: Long,
+        upiId: String = "",
+        propertyUnitType: PropertyUnitType = PropertyUnitType.BOTH
+    ): Result<String> {
+        val propertyId = "prop_default"
+        val docPath = "users/$userId/properties/$propertyId"
+        return try {
+            val uid = requireUserId(userId)
+            val safeName = name.trim().take(80)
+            require(safeName.isNotBlank()) { "Property name required" }
+            val safeSubTitle = subTitle.trim().ifBlank { safeName }.take(80)
+            val safeAddress = address.trim().take(120)
+            val safeBudget = monthlyBudget.coerceIn(0L, 100_000_000L)
+            val safeTarget = rentTarget.coerceIn(0L, 100_000_000L)
+            val safeUpi = upiId.trim().take(80)
+            val nowMonth = currentCycleMonthLabel()
+            val detectedDiscom = IndiaElectricityCatalog.resolveForProperty(
+                PropertyConfig(name = safeName, subTitle = safeSubTitle, address = safeAddress)
+            )
+
+            val docRef = db.collection("users").document(uid).collection("properties").document(propertyId)
+            val snapshot = docRef.get().await()
+            if (snapshot.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to safeName,
+                        "subTitle" to safeSubTitle,
+                        "address" to safeAddress,
+                        "monthlyBudget" to safeBudget,
+                        "rentTarget" to safeTarget,
+                        "upiId" to safeUpi,
+                        "propertyUnitType" to propertyUnitType.name,
+                        "electricityState" to detectedDiscom.stateName.take(60),
+                        "electricityBoardId" to detectedDiscom.id.take(40),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to safeName,
+                        "subTitle" to safeSubTitle,
+                        "address" to safeAddress,
+                        "cycleMonth" to nowMonth,
+                        "monthlyBudget" to safeBudget,
+                        "rentTarget" to safeTarget,
+                        "autoDispatchEnabled" to true,
+                        "slabAlertEnabled" to true,
+                        "unitAlertThreshold" to 250L,
+                        "whatsappApiActive" to true,
+                        "smsGatewayActive" to true,
+                        "tsspdclSyncActive" to true,
+                        "lastSyncLabel" to "Not synced yet",
+                        "upiId" to safeUpi,
+                        "commonCurrentBillTotal" to 0L,
+                        "commonCurrentBillSplitEqual" to true,
+                        "electricityState" to detectedDiscom.stateName.take(60),
+                        "electricityBoardId" to detectedDiscom.id.take(40),
+                        "commonMeterConsumerNo" to "",
+                        "autoDispatchDay" to 1L,
+                        "autoDispatchMonth" to nowMonth,
+                        "propertyUnitType" to propertyUnitType.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(propertyId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }

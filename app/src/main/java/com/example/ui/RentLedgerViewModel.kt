@@ -8,9 +8,12 @@ import com.example.ai.AiLedgerActionParser
 import com.example.ai.AiLedgerActionType
 import com.example.data.ElectricityDiscom
 import com.example.data.IndiaElectricityCatalog
+import com.example.data.OperationType
 import com.example.data.RentLedgerRepository
+import com.example.data.TaggedLedgerStreamException
 import com.example.data.WhatsAppFunctionsClient
 import com.example.data.formatFirestoreErrorMessage
+import com.example.data.handleFirestoreError
 import com.example.data.model.AccountVaultSummary
 import com.example.data.model.BillDispatchStatus
 import com.example.data.model.CashFlowEntry
@@ -25,6 +28,9 @@ import com.example.data.model.MaintenanceStatus
 import com.example.data.model.MonthlyBillRecord
 import com.example.data.model.PastTenantRecord
 import com.example.data.model.PropertyConfig
+import com.example.data.model.PropertyUnitType
+import com.example.data.model.TenantDocumentCategory
+import com.example.data.model.TenantDocumentItem
 import com.example.data.model.UiState
 import com.example.data.model.UnitCategory
 import com.example.data.model.UserAccountProfile
@@ -39,6 +45,7 @@ import com.example.notifications.PendingDiscomSmsEvent
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +54,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -149,7 +159,8 @@ data class RentLedgerDashboardData(
         activeProperty.rentTarget.coerceAtLeast(0L)
     },
     val allFlats: List<FlatUnit> = flats,
-    val accountVaultSummary: AccountVaultSummary = AccountVaultSummary()
+    val accountVaultSummary: AccountVaultSummary = AccountVaultSummary(),
+    val needsInitialPropertySetup: Boolean = false
 )
 
 data class DashboardTotalsSummary(
@@ -186,6 +197,24 @@ private data class ObservedStreams(
     val maintenanceRequests: List<MaintenanceRequest>
 )
 
+data class AutoBillSmsEvent(
+    val property: PropertyConfig,
+    val cycleMonth: String,
+    val occupiedFlats: List<FlatUnit>
+)
+
+data class TenantWelcomeSmsEvent(
+    val property: PropertyConfig,
+    val unitPrefix: String,
+    val flatNumber: String,
+    val tenantName: String,
+    val tenantPhone: String,
+    val countryCode: String = "+91",
+    val monthlyRent: Long,
+    val depositHeld: Long,
+    val rentDueDay: Int
+)
+
 class RentLedgerViewModel(
     private val repository: RentLedgerRepository,
     private val currentUserId: String,
@@ -195,8 +224,13 @@ class RentLedgerViewModel(
     private val _selectedPropertyId = MutableStateFlow<String?>(null)
     private val _showAllCycles = MutableStateFlow(false)
     private val _retryTrigger = MutableStateFlow(0)
+    private val _sessionActive = MutableStateFlow(true)
     private val _whatsAppActionBusy = MutableStateFlow(false)
     val whatsAppActionBusy: StateFlow<Boolean> = _whatsAppActionBusy.asStateFlow()
+
+    fun detachForSignOut() {
+        _sessionActive.value = false
+    }
 
     private val _tenantSearchQuery = MutableStateFlow("")
     val tenantSearchQuery: StateFlow<String> = _tenantSearchQuery.asStateFlow()
@@ -225,50 +259,88 @@ class RentLedgerViewModel(
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents = _toastEvents.asSharedFlow()
 
+    private val _autoSmsBillEvents = MutableSharedFlow<AutoBillSmsEvent>(extraBufferCapacity = 4)
+    val autoSmsBillEvents = _autoSmsBillEvents.asSharedFlow()
+
+    private val _welcomeTenantSmsEvents = MutableSharedFlow<TenantWelcomeSmsEvent>(extraBufferCapacity = 4)
+    val welcomeTenantSmsEvents = _welcomeTenantSmsEvents.asSharedFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val whatsAppAutomationConfig: StateFlow<WhatsAppAutomationConfig> =
-        repository.observeWhatsAppAutomationConfig(currentUserId)
-            .catch { emit(WhatsAppAutomationConfig(userId = currentUserId)) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = WhatsAppAutomationConfig(userId = currentUserId)
-            )
-
-    val monthlyBills: StateFlow<List<MonthlyBillRecord>> =
-        repository.observeMonthlyBills(currentUserId)
-            .catch { emit(emptyList()) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = emptyList()
-            )
-
-    val whatsAppMessages: StateFlow<List<WhatsAppMessageLog>> =
-        repository.observeWhatsAppMessages(currentUserId)
-            .catch { emit(emptyList()) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = emptyList()
-            )
-
-    val userProfile: StateFlow<UserAccountProfile?> =
-        repository.observeUserProfile(currentUserId)
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                Log.w(TAG, "Error observing user account profile", firestoreError ?: error)
-                emit(null)
+        _sessionActive.flatMapLatest { active ->
+            if (!active) {
+                flow { emit(WhatsAppAutomationConfig(userId = currentUserId)) }
+            } else {
+                repository.observeWhatsAppAutomationConfig(currentUserId)
+                    .catch { emit(WhatsAppAutomationConfig(userId = currentUserId)) }
             }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = null
-            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(1000L),
+            initialValue = WhatsAppAutomationConfig(userId = currentUserId)
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val monthlyBills: StateFlow<List<MonthlyBillRecord>> =
+        _sessionActive.flatMapLatest { active ->
+            if (!active) {
+                flow { emit(emptyList()) }
+            } else {
+                repository.observeMonthlyBills(currentUserId)
+                    .catch { emit(emptyList()) }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(1000L),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val whatsAppMessages: StateFlow<List<WhatsAppMessageLog>> =
+        _sessionActive.flatMapLatest { active ->
+            if (!active) {
+                flow { emit(emptyList()) }
+            } else {
+                repository.observeWhatsAppMessages(currentUserId)
+                    .catch { emit(emptyList()) }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(1000L),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userProfile: StateFlow<UserAccountProfile?> =
+        _sessionActive.flatMapLatest { active ->
+            if (!active) {
+                flow { emit(null) }
+            } else {
+                repository.observeUserProfile(currentUserId)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        Log.w(TAG, "Error observing user account profile", firestoreError ?: error)
+                        emit(null)
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(1000L),
+            initialValue = null
+        )
 
     private var loginProfileSynced = false
+    private var lastLoginProfilePayload: LoginProfileSyncPayload? = null
+
+    private data class LoginProfileSyncPayload(
+        val email: String?,
+        val displayName: String?,
+        val photoUrl: String?,
+        val authCreationTimestampMillis: Long?
+    )
 
     fun syncUserLoginProfile(
         email: String?,
@@ -276,9 +348,20 @@ class RentLedgerViewModel(
         photoUrl: String?,
         authCreationTimestampMillis: Long?
     ) {
-        if (loginProfileSynced) return
+        lastLoginProfilePayload = LoginProfileSyncPayload(
+            email = email,
+            displayName = displayName,
+            photoUrl = photoUrl,
+            authCreationTimestampMillis = authCreationTimestampMillis
+        )
+        if (loginProfileSynced || !_sessionActive.value) return
         loginProfileSynced = true
         viewModelScope.launch {
+            if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) {
+                loginProfileSynced = false
+                return@launch
+            }
+            repository.ensureFreshAuthToken(currentUserId, forceRefresh = false)
             repository.syncUserProfileOnLogin(
                 userId = currentUserId,
                 email = email,
@@ -294,6 +377,8 @@ class RentLedgerViewModel(
 
     init {
         viewModelScope.launch {
+            if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) return@launch
+            repository.ensureFreshAuthToken(currentUserId, forceRefresh = false)
             repository.ensureCleanInitialSetup(currentUserId)
                 .onFailure { err ->
                     Log.w(TAG, "Initial clean setup failed or skipped", err)
@@ -301,13 +386,38 @@ class RentLedgerViewModel(
         }
     }
 
+    private fun <T> kotlinx.coroutines.flow.Flow<List<T>>.resilientAuxiliaryStream(
+        collectionName: String
+    ): kotlinx.coroutines.flow.Flow<List<T>> = catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        if (_sessionActive.value && repository.isCurrentUserActive(currentUserId)) {
+            handleFirestoreError(rootError, OperationType.LIST, "users/$currentUserId/$collectionName")
+            Log.w(TAG, "Auxiliary stream $collectionName failed; falling back to empty list", rootError)
+        }
+        emit(emptyList())
+    }
+
+    private fun <T> kotlinx.coroutines.flow.Flow<List<T>>.tagCoreStream(
+        collectionName: String
+    ): kotlinx.coroutines.flow.Flow<List<T>> = catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        throw TaggedLedgerStreamException(collectionName, firestoreError ?: error)
+    }
+
     private fun createObservedStreams() = combine(
         combine(
-            repository.observeProperties(currentUserId),
-            repository.observeFlats(currentUserId),
-            repository.observeExpenses(currentUserId),
-            repository.observeCashFlows(currentUserId),
-            repository.observePastTenants(currentUserId)
+            repository.observeProperties(currentUserId).tagCoreStream("properties"),
+            repository.observeFlats(currentUserId).tagCoreStream("flats"),
+            repository.observeExpenses(currentUserId).tagCoreStream("expenses"),
+            repository.observeCashFlows(currentUserId).tagCoreStream("cashflows"),
+            repository.observePastTenants(currentUserId).resilientAuxiliaryStream("pastTenants")
         ) { properties, flats, expenses, cashFlows, pastTenants ->
             ObservedStreams(
                 properties = properties,
@@ -318,18 +428,43 @@ class RentLedgerViewModel(
                 maintenanceRequests = emptyList()
             )
         },
-        repository.observeMaintenanceRequests(currentUserId)
+        repository.observeMaintenanceRequests(currentUserId).resilientAuxiliaryStream("maintenanceRequests")
     ) { core, maintenanceRequests ->
         core.copy(maintenanceRequests = maintenanceRequests)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dashboardState: StateFlow<UiState<RentLedgerDashboardData>> = _retryTrigger.flatMapLatest {
-        combine(
-            createObservedStreams(),
-            _selectedPropertyId,
-            _showAllCycles
-        ) { streams, selectedPropId, showAllCycles ->
+    val dashboardState: StateFlow<UiState<RentLedgerDashboardData>> = combine(
+        _sessionActive,
+        _retryTrigger
+    ) { sessionActive, retryCount ->
+        sessionActive to retryCount
+    }.flatMapLatest { (sessionActive, retryCount) ->
+        if (!sessionActive) {
+            return@flatMapLatest flow { emit(UiState.Loading) }
+        }
+        flow {
+            emit(UiState.Loading)
+            if (!repository.isCurrentUserActive(currentUserId)) {
+                return@flow
+            }
+            if (retryCount > 0) {
+                repository.refreshFirestoreAuthConnection(currentUserId)
+            } else {
+                val check = repository.ensureFreshAuthToken(
+                    expectedUserId = currentUserId,
+                    forceRefresh = false
+                )
+                if (!check.ok && repository.isCurrentUserActive(currentUserId)) {
+                    repository.refreshFirestoreAuthConnection(currentUserId)
+                }
+            }
+            emitAll(
+                combine(
+                    createObservedStreams(),
+                    _selectedPropertyId,
+                    _showAllCycles
+                ) { streams, selectedPropId, showAllCycles ->
         val properties = streams.properties
         val activeProp = properties.firstOrNull { it.id == selectedPropId }
             ?: properties.firstOrNull()
@@ -475,26 +610,112 @@ class RentLedgerViewModel(
                     expensesCount = streams.expenses.size,
                     pastTenantsCount = streams.pastTenants.size,
                     maintenanceRequestsCount = streams.maintenanceRequests.size
+                ),
+                needsInitialPropertySetup = needsInitialPropertySetup(
+                    properties = streams.properties,
+                    flats = streams.flats,
+                    expenses = streams.expenses,
+                    cashFlows = streams.cashFlows,
+                    pastTenants = streams.pastTenants,
+                    maintenanceRequests = streams.maintenanceRequests
                 )
             )
         ) as UiState<RentLedgerDashboardData>
+                }
+            )
+        }.retryWhen { error, retryAttempt ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) {
+                false
+            } else if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) {
+                false
+            } else {
+                val isRecoverableAuthOrTransient =
+                    firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        firestoreError?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
+                        firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+                if (isRecoverableAuthOrTransient && retryAttempt < 2L) {
+                    Log.w(
+                        TAG,
+                        "Recovering Firestore sync (${firestoreError?.code}) with fresh auth token & channel reset (attempt ${retryAttempt + 1})",
+                        firestoreError
+                    )
+                    repository.refreshFirestoreAuthConnection(currentUserId)
+                    delay(if (retryAttempt == 0L) 600L else 1200L)
+                    _sessionActive.value && repository.isCurrentUserActive(currentUserId)
+                } else {
+                    false
+                }
+            }
         }.catch { error ->
+            val tagged = generateSequence(error) { it.cause }
+                .filterIsInstance<TaggedLedgerStreamException>()
+                .firstOrNull()
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing RentLedger streams", rootError)
-            emit(UiState.Error(formatFirestoreErrorMessage(rootError, "Failed to sync property data")))
+            // Do not poison dashboardState with a fake error if the user is mid-sign-out or switching accounts.
+            if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) {
+                emit(UiState.Loading)
+                return@catch
+            }
+            val failedCollection = tagged?.collectionName ?: "ledger"
+            val rootError = firestoreError ?: tagged?.cause ?: error
+            handleFirestoreError(rootError, OperationType.LIST, "users/$currentUserId/$failedCollection")
+            Log.w(TAG, "Error observing RentLedger stream ($failedCollection)", rootError)
+            val diagnosticReport = repository.buildSyncDiagnosticReport(
+                expectedUserId = currentUserId,
+                failedCollection = failedCollection,
+                error = rootError
+            )
+            if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) {
+                emit(UiState.Loading)
+                return@catch
+            }
+            val userMessage = when {
+                diagnosticReport.authTokenFailed ->
+                    "Your Google sign-in session could not be verified. Tap Sign Out & Re-Sign In below and log in again."
+                firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && diagnosticReport.appCheckFailed ->
+                    "Cloud sync was rejected by Firebase App Check on this device build. Ensure App Check enforcement is off for Firestore or register this device's debug token, then tap Retry Sync."
+                else ->
+                    formatFirestoreErrorMessage(rootError, "Failed to sync property data")
+            }
+            emit(
+                UiState.Error(
+                    message = userMessage,
+                    diagnostics = diagnosticReport.summaryText
+                )
+            )
         }
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.WhileSubscribed(1000L),
         initialValue = UiState.Loading
     )
 
     fun retrySync() {
+        if (!_sessionActive.value) return
         _retryTrigger.value += 1
+        viewModelScope.launch {
+            if (!_sessionActive.value || !repository.isCurrentUserActive(currentUserId)) return@launch
+            repository.refreshFirestoreAuthConnection(currentUserId)
+            repository.ensureCleanInitialSetup(currentUserId)
+                .onFailure { err ->
+                    Log.w(TAG, "Retry clean setup failed or skipped", err)
+                }
+            val payload = lastLoginProfilePayload
+            if (!loginProfileSynced && payload != null) {
+                syncUserLoginProfile(
+                    email = payload.email,
+                    displayName = payload.displayName,
+                    photoUrl = payload.photoUrl,
+                    authCreationTimestampMillis = payload.authCreationTimestampMillis
+                )
+            }
+        }
     }
 
     fun selectProperty(propertyId: String) {
@@ -689,8 +910,15 @@ class RentLedgerViewModel(
         whatsappSendBills: Boolean = true,
         whatsappSendReminders: Boolean = true,
         whatsappSendReceipts: Boolean = true,
+        nextMonthRentIncrease: Long = 0L,
+        rentIncreaseEffectiveMonth: String = "",
+        sendWelcomeSms: Boolean = false,
         onSaved: () -> Unit = {}
     ) {
+        val currentData = (dashboardState.value as? UiState.Success)?.data
+        val targetProperty = currentData?.properties?.firstOrNull { it.id == propertyId }
+            ?: currentData?.activeProperty?.takeIf { it.id == propertyId }
+        val resolvedPhone = tenantPhone.trim().ifBlank { whatsappNumber.trim() }
         viewModelScope.launch {
             repository.addOrAssignFlat(
                 userId = currentUserId,
@@ -722,16 +950,100 @@ class RentLedgerViewModel(
                 whatsappNotificationsEnabled = whatsappNotificationsEnabled,
                 whatsappSendBills = whatsappSendBills,
                 whatsappSendReminders = whatsappSendReminders,
-                whatsappSendReceipts = whatsappSendReceipts
+                whatsappSendReceipts = whatsappSendReceipts,
+                nextMonthRentIncrease = nextMonthRentIncrease,
+                rentIncreaseEffectiveMonth = rentIncreaseEffectiveMonth
             ).onSuccess {
                 onSaved()
                 val prefix = unitCategory.unitPrefix
-                emitToast(
-                    if (existingFlatId != null) "Updated $prefix $flatNumber"
-                    else "$prefix $flatNumber added to ledger"
-                )
+                val baseMsg = if (existingFlatId != null) {
+                    "Updated $prefix $flatNumber"
+                } else {
+                    "$prefix $flatNumber added to ledger"
+                }
+                val increaseSuffix = if (nextMonthRentIncrease > 0L && tenantName.isNotBlank()) {
+                    val monthTag = rentIncreaseEffectiveMonth.ifBlank { "next month" }
+                    " • +₹$nextMonthRentIncrease rent auto-billed from $monthTag onwards"
+                } else {
+                    ""
+                }
+                emitToast("$baseMsg$increaseSuffix")
+                if (sendWelcomeSms && tenantName.isNotBlank() && resolvedPhone.isNotBlank() && targetProperty != null) {
+                    _welcomeTenantSmsEvents.tryEmit(
+                        TenantWelcomeSmsEvent(
+                            property = targetProperty,
+                            unitPrefix = unitCategory.unitPrefix,
+                            flatNumber = flatNumber,
+                            tenantName = tenantName,
+                            tenantPhone = resolvedPhone,
+                            countryCode = whatsappCountryCode,
+                            monthlyRent = monthlyRent,
+                            depositHeld = depositHeld,
+                            rentDueDay = rentDueDay
+                        )
+                    )
+                }
             }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Failed to save unit")
+            }
+        }
+    }
+
+    fun addTenantDocument(
+        flat: FlatUnit,
+        document: TenantDocumentItem
+    ) {
+        viewModelScope.launch {
+            val currentDocs = flat.resolvedDocuments
+            if (currentDocs.size >= 25) {
+                emitToast("Maximum 25 documents allowed per tenant. Remove an older file first.")
+                return@launch
+            }
+            val updatedDocs = (listOf(document) + currentDocs.filterNot { it.fileName == document.fileName })
+                .take(25)
+            val updatedAadhaarDoc = if (document.category == TenantDocumentCategory.AADHAAR) {
+                document.fileName
+            } else {
+                flat.aadhaarDocName
+            }
+            repository.updateTenantDocuments(
+                userId = currentUserId,
+                flat = flat,
+                documents = updatedDocs,
+                updatedAadhaarDocName = updatedAadhaarDoc
+            ).onSuccess {
+                val unitLabel = "${flat.unitCategoryEnum.unitPrefix} ${flat.flatNumber}"
+                emitToast("Uploaded ${document.label} for $unitLabel")
+            }.onFailure { err ->
+                emitToast(formatFirestoreErrorMessage(err, "Failed to save uploaded document"))
+            }
+        }
+    }
+
+    fun deleteTenantDocument(
+        flat: FlatUnit,
+        document: TenantDocumentItem,
+        onDeleted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val remainingDocs = flat.resolvedDocuments.filterNot {
+                it.id == document.id && it.fileName == document.fileName
+            }
+            val updatedAadhaarDoc = if (flat.aadhaarDocName == document.fileName) {
+                remainingDocs.firstOrNull { it.category == TenantDocumentCategory.AADHAAR }?.fileName.orEmpty()
+            } else {
+                flat.aadhaarDocName
+            }
+            repository.updateTenantDocuments(
+                userId = currentUserId,
+                flat = flat,
+                documents = remainingDocs,
+                updatedAadhaarDocName = updatedAadhaarDoc
+            ).onSuccess {
+                onDeleted()
+                emitToast("Removed ${document.label}")
+            }.onFailure { err ->
+                emitToast(formatFirestoreErrorMessage(err, "Failed to remove document"))
             }
         }
     }
@@ -1491,16 +1803,86 @@ class RentLedgerViewModel(
     private val autoGeneratedCyclesInSession = mutableSetOf<String>()
 
     fun generateCycleBills(propertyId: String, newCycleMonth: String, occupiedFlats: List<FlatUnit>) {
+        val currentData = (dashboardState.value as? UiState.Success)?.data
+        val targetProperty = currentData?.properties?.firstOrNull { it.id == propertyId }
+            ?: currentData?.activeProperty?.takeIf { it.id == propertyId }
         viewModelScope.launch {
             repository.generateCycleBills(currentUserId, propertyId, newCycleMonth, occupiedFlats)
                 .onSuccess { count ->
                     _showAllCycles.value = false
                     autoGeneratedCyclesInSession.add("$propertyId|${newCycleMonth.trim().lowercase()}")
                     emitToast("Generated $newCycleMonth bills for $count occupied flats!")
+                    if (count > 0 && targetProperty != null) {
+                        _autoSmsBillEvents.tryEmit(
+                            AutoBillSmsEvent(
+                                property = targetProperty,
+                                cycleMonth = newCycleMonth,
+                                occupiedFlats = occupiedFlats
+                            )
+                        )
+                    }
                 }
                 .onFailure { err ->
                     emitToast(err.localizedMessage ?: "Failed to generate cycle bills")
                 }
+        }
+    }
+
+    fun toggleAutoSmsOnBillGeneration(property: PropertyConfig, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePropertyToggles(
+                userId = currentUserId,
+                propertyId = property.id,
+                smsGatewayActive = enabled
+            ).onSuccess {
+                emitToast(
+                    if (enabled) {
+                        "Auto-SMS enabled: tenant bills will send automatically when generated"
+                    } else {
+                        "Auto-SMS turned off: bills will use manual SMS sharing"
+                    }
+                )
+            }.onFailure { err ->
+                emitToast(err.localizedMessage ?: "Failed to update Auto-SMS setting")
+            }
+        }
+    }
+
+    fun markAutoSmsDispatched(
+        sentFlats: List<Pair<FlatUnit, String>>,
+        cycleMonth: String,
+        skippedNoPhoneCount: Int,
+        failedCount: Int,
+        firstFailureReason: String? = null
+    ) {
+        viewModelScope.launch {
+            sentFlats.forEach { (flat, phone) ->
+                if (flat.id.isNotBlank()) {
+                    repository.dispatchBill(
+                        userId = currentUserId,
+                        flatId = flat.id,
+                        channel = "SMS",
+                        detailOverride = "Auto-SMS sent to $phone ($cycleMonth)"
+                    )
+                }
+            }
+            val summary = buildString {
+                if (sentFlats.isNotEmpty()) {
+                    append("Auto-SMS sent to ${sentFlats.size} tenant(s) for $cycleMonth")
+                } else {
+                    append("No tenant SMS sent for $cycleMonth")
+                }
+                val notes = mutableListOf<String>()
+                if (skippedNoPhoneCount > 0) notes.add("$skippedNoPhoneCount missing phone")
+                if (failedCount > 0) notes.add("$failedCount failed")
+                if (notes.isNotEmpty()) {
+                    append(" (${notes.joinToString(", ")})")
+                }
+                if (!firstFailureReason.isNullOrBlank()) {
+                    append(" — $firstFailureReason")
+                }
+            }
+            emitToast(summary)
         }
     }
 
@@ -1532,11 +1914,19 @@ class RentLedgerViewModel(
         property: PropertyConfig,
         flats: List<FlatUnit>
     ) {
-        if (property.id.isBlank() || !property.autoDispatchEnabled) return
+        if (property.id.isBlank()) return
         val occupiedFlats = flats.filter {
             it.propertyId == property.id && it.flatStatusEnum != FlatStatus.VACANT
         }
-        val eval = AutoCycleBillScheduler.evaluate(property, occupiedFlats.size)
+        val hasScheduledRentIncrease = occupiedFlats.any { it.nextMonthRentIncrease > 0L }
+        if (!property.autoDispatchEnabled && !hasScheduledRentIncrease) return
+
+        val effectiveProperty = if (hasScheduledRentIncrease) {
+            property.copy(autoDispatchEnabled = true)
+        } else {
+            property
+        }
+        val eval = AutoCycleBillScheduler.evaluate(effectiveProperty, occupiedFlats.size)
         if (!eval.shouldGenerateNow) return
 
         val cycleKey = "${property.id}|${eval.targetCycleMonth.lowercase()}"
@@ -1553,6 +1943,13 @@ class RentLedgerViewModel(
                 if (count > 0) {
                     emitToast(
                         "Auto-generated ${eval.targetCycleMonth} bills for $count occupied unit(s) (${formatOrdinalDay(eval.scheduleDay)} schedule)"
+                    )
+                    _autoSmsBillEvents.tryEmit(
+                        AutoBillSmsEvent(
+                            property = property,
+                            cycleMonth = eval.targetCycleMonth,
+                            occupiedFlats = occupiedFlats
+                        )
                     )
                 }
             }.onFailure {
@@ -1636,7 +2033,8 @@ class RentLedgerViewModel(
         monthlyBudget: Long,
         rentTarget: Long,
         unitAlertThreshold: Long,
-        upiId: String
+        upiId: String,
+        propertyUnitType: PropertyUnitType? = null
     ) {
         viewModelScope.launch {
             repository.updatePropertyDetails(
@@ -1648,8 +2046,12 @@ class RentLedgerViewModel(
                 monthlyBudget = monthlyBudget,
                 rentTarget = rentTarget,
                 unitAlertThreshold = unitAlertThreshold,
-                upiId = upiId
+                upiId = upiId,
+                propertyUnitType = propertyUnitType
             ).onSuccess {
+                if (propertyUnitType != null) {
+                    _tenantCategoryTab.value = propertyUnitType.coerceCategory(_tenantCategoryTab.value)
+                }
                 emitToast("Saved property settings for $name")
             }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Failed to update property")
@@ -1663,7 +2065,8 @@ class RentLedgerViewModel(
         address: String,
         monthlyBudget: Long,
         rentTarget: Long,
-        upiId: String = ""
+        upiId: String = "",
+        propertyUnitType: PropertyUnitType = PropertyUnitType.BOTH
     ) {
         viewModelScope.launch {
             repository.addProperty(
@@ -1673,13 +2076,49 @@ class RentLedgerViewModel(
                 address = address,
                 monthlyBudget = monthlyBudget,
                 rentTarget = rentTarget,
-                upiId = upiId
+                upiId = upiId,
+                propertyUnitType = propertyUnitType
             ).onSuccess { newId ->
                 _selectedPropertyId.value = newId
                 _showAllCycles.value = false
+                _tenantCategoryTab.value = propertyUnitType.defaultUnitCategory
                 emitToast("Added property: $name")
             }.onFailure { err ->
                 emitToast(formatFirestoreErrorMessage(err, "Failed to create property"))
+            }
+        }
+    }
+
+    fun completeInitialPropertySetup(
+        name: String,
+        subTitle: String,
+        address: String,
+        monthlyBudget: Long,
+        rentTarget: Long,
+        upiId: String = "",
+        propertyUnitType: PropertyUnitType = PropertyUnitType.BOTH,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            repository.saveInitialProperty(
+                userId = currentUserId,
+                name = name,
+                subTitle = subTitle,
+                address = address,
+                monthlyBudget = monthlyBudget,
+                rentTarget = rentTarget,
+                upiId = upiId,
+                propertyUnitType = propertyUnitType
+            ).onSuccess { savedPropertyId ->
+                _selectedPropertyId.value = savedPropertyId
+                _showAllCycles.value = false
+                _tenantCategoryTab.value = propertyUnitType.defaultUnitCategory
+                emitToast("Property ready: ${name.trim()}")
+                onResult(true, null)
+            }.onFailure { err ->
+                val message = formatFirestoreErrorMessage(err, "Failed to save property details")
+                emitToast(message)
+                onResult(false, message)
             }
         }
     }
@@ -1886,9 +2325,27 @@ class RentLedgerViewModel(
                     tenantUpiId = action.tenantUpiId.ifBlank { existing?.tenantUpiId.orEmpty() },
                     paymentSenderName = action.paymentSenderName.ifBlank { existing?.paymentSenderName.orEmpty() }
                 ).map {
-                    val unitLbl = "${effectiveCategory.unitPrefix} ${action.flatNumber.ifBlank { existing?.flatNumber.orEmpty() }}"
+                    val finalFlatNum = action.flatNumber.ifBlank { existing?.flatNumber.orEmpty() }
+                    val finalTenantName = action.tenantName.ifBlank { existing?.tenantName.orEmpty() }
+                    val finalTenantPhone = action.tenantPhone.ifBlank { existing?.tenantPhone.orEmpty() }
+                    val isNewTenant = existing == null || existing.flatStatusEnum == FlatStatus.VACANT
+                    if (isNewTenant && finalTenantName.isNotBlank() && finalTenantPhone.isNotBlank()) {
+                        _welcomeTenantSmsEvents.tryEmit(
+                            TenantWelcomeSmsEvent(
+                                property = prop,
+                                unitPrefix = effectiveCategory.unitPrefix,
+                                flatNumber = finalFlatNum,
+                                tenantName = finalTenantName,
+                                tenantPhone = finalTenantPhone,
+                                monthlyRent = effectiveRent,
+                                depositHeld = effectiveDeposit,
+                                rentDueDay = action.rentDueDay
+                            )
+                        )
+                    }
+                    val unitLbl = "${effectiveCategory.unitPrefix} $finalFlatNum"
                     val verb = if (existing != null) "Updated" else "Added"
-                    val msg = "$verb $unitLbl (${action.tenantName.ifBlank { existing?.tenantName?.ifBlank { "Vacant" } ?: "Vacant" }} • ₹$effectiveRent/mo)"
+                    val msg = "$verb $unitLbl (${finalTenantName.ifBlank { "Vacant" }} • ₹$effectiveRent/mo)"
                     emitToast(msg)
                     msg
                 }.recoverCatching { err ->
@@ -1935,6 +2392,15 @@ class RentLedgerViewModel(
                     occupiedFlats = occupied
                 ).map { count ->
                     _showAllCycles.value = false
+                    if (count > 0) {
+                        _autoSmsBillEvents.tryEmit(
+                            AutoBillSmsEvent(
+                                property = prop,
+                                cycleMonth = action.cycleMonth,
+                                occupiedFlats = occupied
+                            )
+                        )
+                    }
                     val msg = "Generated ${action.cycleMonth} bills for $count occupied units"
                     emitToast(msg)
                     msg
@@ -2093,6 +2559,43 @@ class RentLedgerViewModel(
                 effectiveRentTarget = effectiveRentTarget,
                 rentTargetPercent = rentTargetPercent
             )
+        }
+
+        private const val DEFAULT_PLACEHOLDER_PROPERTY_ID = "prop_default"
+        private const val DEFAULT_PLACEHOLDER_NAME = "My Property"
+        private const val DEFAULT_PLACEHOLDER_SUBTITLE = "Primary Building"
+        private const val DEFAULT_PLACEHOLDER_ADDRESS = "Tap to configure property & targets"
+
+        /**
+         * Returns true only for a brand-new / unconfigured user account that has not yet
+         * entered their first property details and has no existing ledger data.
+         */
+        fun needsInitialPropertySetup(
+            properties: List<PropertyConfig>,
+            flats: List<FlatUnit>,
+            expenses: List<ExpenseEntry>,
+            cashFlows: List<CashFlowEntry>,
+            pastTenants: List<PastTenantRecord> = emptyList(),
+            maintenanceRequests: List<MaintenanceRequest> = emptyList()
+        ): Boolean {
+            val hasAnyLedgerData = flats.isNotEmpty() ||
+                expenses.isNotEmpty() ||
+                cashFlows.isNotEmpty() ||
+                pastTenants.isNotEmpty() ||
+                maintenanceRequests.isNotEmpty()
+            if (hasAnyLedgerData) return false
+
+            if (properties.isEmpty()) return true
+            if (properties.size > 1) return false
+
+            val onlyProperty = properties.first()
+            return onlyProperty.id == DEFAULT_PLACEHOLDER_PROPERTY_ID &&
+                onlyProperty.name.trim() == DEFAULT_PLACEHOLDER_NAME &&
+                onlyProperty.subTitle.trim() == DEFAULT_PLACEHOLDER_SUBTITLE &&
+                onlyProperty.address.trim() == DEFAULT_PLACEHOLDER_ADDRESS &&
+                onlyProperty.monthlyBudget == 0L &&
+                onlyProperty.rentTarget == 0L &&
+                onlyProperty.upiId.isBlank()
         }
     }
 }
